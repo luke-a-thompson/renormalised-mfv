@@ -174,12 +174,13 @@ def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = Non
 def scheme_2d(T: Any, X: Any, Y: Any, *, noise: str | None, truncation: int | tuple[int, int] | None = None,
               scale: float, solver: str,
               substeps: int | None = None, derivative: str | None = None, eps: float = 1.0,
-              dtype: torch.dtype = torch.float64) -> Scheme:
+              period: float | tuple[float, float] | None = None, dtype: torch.dtype = torch.float64) -> Scheme:
     """A heat step on the ring of the stored points of X and Y: for "nors" the explicit nine-point step with
     right sources, otherwise ``substeps`` implicit steps.
 
     ``noise`` "white": ``truncation`` sin/cos modes per axis (an int or a pair) with the period of
-    the grid; None: no noise law. ``derivative``: "centred" (also None) or "backward"."""
+    the grid, or ``period`` (a number or a pair); None: no noise law. ``derivative``: "centred" (also None)
+    or "backward"."""
     (T, X, Y), (dt, dx, dy) = _axes(T, X, Y, dtype=dtype)
     source = "right_out" if solver == "nors" else "left"
     law: dict[str, Any] = {}
@@ -189,7 +190,10 @@ def scheme_2d(T: Any, X: Any, Y: Any, *, noise: str | None, truncation: int | tu
         counts = (truncation,) * 2 if isinstance(truncation, int) else tuple(truncation)
         if len(counts) != 2:
             raise ValueError("Expected one noise truncation, or one per spatial axis.")
-        lengths = (len(X) * dx, len(Y) * dy)
+        lengths = (len(X) * dx, len(Y) * dy) if period is None else (
+            (float(period),) * 2 if np.isscalar(period) else tuple(map(float, period)))  # type: ignore[arg-type]
+        if len(lengths) != 2 or min(lengths) <= 0:
+            raise ValueError("Expected a positive noise period, or one per spatial axis.")
         law = {"basis": [sincos_basis(g.numpy(), n, length) for g, n, length in zip((X, Y), counts, lengths)],
                "variance": _rate_variance(len(T), dt, scale, source)}
 

@@ -168,6 +168,37 @@ def test_a_periodic_grid_is_a_ring():
     assert scheme.stationary
 
 
+def test_nors_adds_the_source_before_the_step_in_1d():
+    """As the published NORS runs: out_n = step(out_{n-1} + dt f_n) in 1D, step(out_{n-1}) + dt f_n in 2D."""
+    assert from_grid([psi], TIMES, RING, noise="white", truncation=4, scale=1.0).scheme.source == "right_in"
+    assert from_grid([psi], TIMES, RING, RING, noise="white", truncation=4, scale=1.0).scheme.source == "right_out"
+
+
+def test_kappa_sets_the_noise_degree():
+    from fractions import Fraction
+
+    from renormalised_mfv import I, xi
+    trees = [psi, xi * psi, xi * I(xi * psi)]
+    with pytest.raises(NotImplementedError, match="derivative counterterms"):
+        from_grid(trees, TIMES, RING, noise="white", truncation=4, scale=1.0).build(
+            torch.zeros(1, len(TIMES), len(RING)))
+    features = from_grid(trees, TIMES, RING, noise="white", truncation=4, scale=1.0, kappa=0)
+    assert features.degrees["xi"] == Fraction(-3, 2)
+    assert features.build(cumulative(features, 2)).shape == (2, len(TIMES), len(RING), 3)
+
+
+def test_period_of_2d_noise():
+    closed = np.linspace(0, 1, 8)                        # both ends stored, the generator's period 1 = 7 dx
+    scheme = from_grid([psi], TIMES, closed, closed, noise="white", truncation=3, period=1.0, scale=1.0).scheme
+    x = torch.as_tensor(closed)
+    assert torch.allclose(scheme.basis[0][1], 2 ** 0.5 * torch.cos(2 * torch.pi * x))
+    assert torch.allclose(scheme.basis[1][2], 2 ** 0.5 * torch.sin(2 * torch.pi * x))
+    ring = from_grid([psi], TIMES, closed, closed, noise="white", truncation=3, scale=1.0).scheme
+    assert torch.allclose(ring.basis[0][1], 2 ** 0.5 * torch.cos(2 * torch.pi * x * 7 / 8) / (8 / 7) ** 0.5)
+    with pytest.raises(ValueError, match="period describes 2D noise='white'"):
+        from_grid([psi], TIMES, RING, noise="white", truncation=4, period=1.0, scale=1.0)  # type: ignore[call-overload]
+
+
 def test_a_repeated_endpoint_is_refused():
     closed = np.linspace(0, 1, 17)                       # the last point repeats the first
     good = from_grid([psi, psi**2], TIMES, RING, noise="white", truncation=4, scale=1.0)
