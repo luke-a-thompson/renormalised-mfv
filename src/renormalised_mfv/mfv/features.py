@@ -264,6 +264,13 @@ class Features:
             raise ValueError(f"Expected exactly {s.T - 1} increments.")
         return outputs, noise
 
+    def index(self, channel):
+        """Position of a channel, given as a tree or its name: values[..., features.index(psi**2)]."""
+        name = str(channel)
+        if name not in self.names:
+            raise KeyError(f"{name} is not a channel; the channels are {', '.join(self.names)}.")
+        return self.names.index(name)
+
     def noise_order(self, name):
         return noises(self.node_trees[self._normalize_name(name)])
 
