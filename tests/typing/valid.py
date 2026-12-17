@@ -1,7 +1,7 @@
 """Must type-check without errors."""
 import numpy as np
 
-from renormalised_mfv import Dx, Dy, Features, Field, I, Tree, from_grid, solver_of, u0, xi
+from renormalised_mfv import Dx, Dy, Features, Field, I, Tree, from_grid, u0, xi
 from renormalised_mfv.symbols import Convolved, NoisyProduct, Product
 
 psi: Convolved = I(xi)
@@ -21,5 +21,5 @@ f2: Features = from_grid([psi, square], T, X, Y, noise="white", truncation=(4, 4
                          substeps=5)
 f3: Features = from_grid([psi, square], T, X, Y, Z, noise="lattice", scale=1.0)
 f4: Features = from_grid([psi], T, X, noise=None, scale=0.1, solver="nors", boundary="dirichlet")
-f5: Features = from_grid([psi], T, X, Y, noise="white", truncation=4, scale=1.0, **solver_of("data.mat"))
-f6: Features = from_grid([psi], T, X, noise="white", truncation=4, scale=1.0, **solver_of("data.mat"))
+f5: Features = from_grid([psi], T, X, Y, noise="white", truncation=4, scale=1.0, solver="stabilised", substeps=5)
+f6: Features = from_grid([psi], T, X, noise="white", truncation=4, scale=1.0, solver="stabilised", substeps=5)

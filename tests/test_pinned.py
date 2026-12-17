@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from renormalised_mfv import Dx, Dy, Field, I, from_grid, u0, xi
+from renormalised_mfv import Dx, Dy, I, from_grid, u0, xi
 
 PINNED = Path(__file__).with_name("pinned.npz")
 psi = I(xi)
@@ -43,8 +43,6 @@ CASES = {
         noise="white", truncation=2, scale=0.7, derivative="backward")),
     "2d-stabilised-white": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (X2, X2), dict(
         noise="white", truncation=2, scale=0.7, solver="stabilised", substeps=2, eps=0.5)),
-    "2d-field-in-counterterm": ([xi * I(xi * u0), xi * psi * u0, psi * Field("v")], (X2, X2), dict(
-        noise="white", truncation=2, scale=0.7)),
     "3d-lattice": (PHI4, (X3, X3, X3), dict(noise="lattice", scale=0.7, solver="stabilised", substeps=2)),
 }
 
@@ -74,9 +72,6 @@ def setup(name):
     fields = {"v": v} if "v" in features.fields else None
     if name == "1d-lattice":                         # pinned when its input carried the noise amplitude
         W = W / options["scale"]
-    if name == "2d-field-in-counterterm":            # E[xi I[xi u0]] depends on u0
-        features.bphz.taylor = "ignore"              # xi I[xi] is cut out below the root: keep its leading term
-        features, U0 = features.condition_on(U0), None
     return features, W, U0, fields
 
 

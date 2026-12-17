@@ -90,16 +90,6 @@ both endpoints.
 Misuse (`"kpz"` in 2D, a missing `truncation`, a `boundary` in 2D, `substeps` with `"nors"`) is a type error
 where the types can tell and always a runtime error that says what to change.
 
-`solver` and `substeps` can be stored once beside a data file and read back:
-
-```python
-from renormalised_mfv import solver_of
-from renormalised_mfv.mfv.solver import write_solver
-
-write_solver("data.mat", substeps=5)            # or: python -m renormalised_mfv.mfv.solver data.mat 5
-from_grid(trees, T, X, noise="white", truncation=32, scale=sigma, **solver_of("data.mat"))
-```
-
 ## Evaluating
 
 `W` is cumulative unit noise `[B, T, *space]` with `W[:, 0] = 0`. `U0` is `[*space]` or `[B, *space]`; `None`
@@ -110,13 +100,6 @@ means zero. Results are `[B, T, *space, C]`, channels in the order of the trees.
 | `build(W, U0=None, *, renormalized=True, fields=None)` | One batch, on W's device, differentiable. |
 | `build_batches(W, U0=None, *, batch_size=100, device="cpu", ...)` | Many samples without gradients: chunks on `device`, result on the CPU. |
 | `build_from_increments(increments, U0=None, *, batch, save_every=1, ...)` | Streams T − 1 increments `[batch, *space]` for long paths, keeping every `save_every`-th frame. Returns `({arm: values}, W)`. |
-
-When a counterterm depends on a field (the expectation of a tree with `u0` or a `Field` inside it), the
-renormalized `build` says so. Fix the field first, once per initial condition:
-
-```python
-features.condition_on(U0).build(W)              # or condition_on(fields={"v": path})
-```
 
 | Diagnostic | Returns |
 |---|---|

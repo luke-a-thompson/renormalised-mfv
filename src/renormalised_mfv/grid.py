@@ -9,8 +9,7 @@ checker rejects KPZ noise in 2D, a truncation for lattice noise, or a boundary c
 from __future__ import annotations
 
 from fractions import Fraction
-from os import PathLike
-from typing import Any, Literal, Sequence, TypedDict, Union, overload
+from typing import Any, Literal, Sequence, Union, overload
 
 import numpy as np
 import torch
@@ -18,7 +17,6 @@ import torch
 from .bphz import has_derivative
 from .mfv.features import Features
 from .mfv.schemes import scheme_1d, scheme_2d, scheme_lattice
-from .mfv.solver import read_solver
 from .symbols import Tree, check_trees
 
 AxisLike = Union[Sequence[float], np.ndarray, torch.Tensor]
@@ -32,19 +30,6 @@ _SOLVERS = ("nors", "stabilised", "hopf-cole")
 _BOUNDARIES = ("periodic", "dirichlet", "neumann")
 # The noise has degree just below −(d+2)/2, so that trees of degree 0 (logarithmically divergent) get counterterms.
 KAPPA = Fraction(1, 100)
-
-
-class SolverSpec(TypedDict):
-    """The solver of a data file, to unpack into from_grid: from_grid(..., **solver_of(path))."""
-
-    solver: Literal["stabilised", "hopf-cole"]
-    substeps: int
-
-
-def solver_of(data_path: str | PathLike) -> SolverSpec:
-    """The solver recorded beside a data file in <file>.solver.json (see renormalised_mfv.mfv.solver)."""
-    facts = read_solver(data_path)
-    return SolverSpec(solver="hopf-cole" if facts["hopf_cole"] else "stabilised", substeps=facts["substeps"])
 
 
 # ---------------------------------------------------------------------------------------------------- from_grid
@@ -88,7 +73,6 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
     scale         the noise amplitude σ: rates are σ (W_n − W_{n−1}) / dt.
     solver        "nors", the discretization of the published NORS runs; "stabilised", the solver of the data;
                   "hopf-cole" (1D), stabilised for the logarithm of a stochastic heat equation.
-                  ``**solver_of(data_path)`` gives solver and substeps.
     substeps      "stabilised" and "hopf-cole": implicit steps between two stored times.
     boundary      1D: "periodic", "dirichlet" or "neumann". 2D and lattice grids are periodic.
                   A periodic axis holds the distinct points of a ring: do not repeat the first point at the end.

@@ -1,7 +1,6 @@
 """Full-path, batched and streaming evaluation of trees on a scheme."""
 from __future__ import annotations
 
-import copy
 from fractions import Fraction
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -113,21 +112,6 @@ class Features:
             paths[INITIAL] = self.scheme.initial(u0 if u0.ndim == len(grid) else torch.broadcast_to(u0, grid[1:])[None])
         return paths
 
-    def condition_on(self, U0: Any = None, fields: Mapping[str, Any] | None = None) -> Features:
-        """Features whose counterterms are conditioned on fixed fields: an initial condition U0 [*shape] and paths
-        ``fields`` {name: [T, *shape]}. Needed when a counterterm involves a field; ``build`` then uses these
-        fields and takes no others in their place."""
-        paths = self._paths(U0, fields, "cpu")
-        if any(len(path) != 1 for path in paths.values()):
-            raise ValueError("Counterterms are conditioned on one path per field, not one per sample.")
-        other = copy.copy(self)
-        other.bphz = BPHZ(self.scheme, self.degrees, fields={**self.bphz.fields, **paths}, taylor=self.bphz.taylor)
-        if not self.bphz.conditioned:                    # counterterms found so far involve no field
-            other.bphz.counterterms = dict(self.bphz.counterterms)
-            other.bphz._linear_moments = self.bphz._linear_moments
-        other._plans = {}
-        return other
-
     # ------------------------------------------------------------------ building
     def _plan(self, renormalized: bool, device: torch.device | str) -> EvaluationPlan:
         key = (renormalized, torch.device(device))
@@ -146,11 +130,7 @@ class Features:
         grid = (scheme.T,) + scheme.shape
         if tuple(rates.shape[1:]) != grid:
             raise ValueError(f"Expected noise of shape [batch, {grid}], received {tuple(rates.shape)}.")
-        fixed = self.bphz.fields
         paths = self._paths(U0, fields, rates.device)
-        if set(paths) & set(fixed):
-            raise ValueError(f"The fields {sorted(set(paths) & set(fixed))} are fixed by condition_on.")
-        paths.update((field, path.to(rates.device)) for field, path in fixed.items())
         if INITIAL in self.fields and INITIAL not in paths:
             paths[INITIAL] = torch.zeros((1,) + grid, dtype=self.dtype, device=rates.device)
         missing = set(self.fields) - set(paths)
@@ -203,8 +183,6 @@ class Features:
         if set(self.fields) - {INITIAL}:
             raise NotImplementedError("A stream takes only the initial condition as a field. Use build.")
         plans = {arm: self._plan(arm == "renormalized", device) for arm in arms}
-        if "renormalized" in plans and self.bphz.conditioned:
-            raise NotImplementedError("A stream cannot use counterterms that depend on a field. Use build.")
         states: dict = {arm: {} for arm in plans}
         shape = (batch,) + scheme.shape
         saved = (batch, 1 + (scheme.T - 1) // save_every) + scheme.shape

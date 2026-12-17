@@ -1,5 +1,4 @@
 """The typed tree API: names, errors, from_grid, conditioning on fields, and what type checkers accept."""
-import json
 import re
 import shutil
 import subprocess
@@ -11,7 +10,7 @@ import numpy as np
 import pytest
 import torch
 
-from renormalised_mfv import Dx, Dy, Features, Field, I, from_grid, solver_of, u0, xi
+from renormalised_mfv import Dx, Dy, Features, Field, I, from_grid, u0, xi
 from renormalised_mfv.bphz import Scheme, field, integral, product
 from renormalised_mfv.bphz import xi as noise_leaf
 
@@ -101,34 +100,10 @@ def test_features_on_a_scheme_written_by_hand():
 
 
 # ---------------------------------------------------------------------------------------------------- fields
-def _field_dependent():
+def test_fields_are_checked():
     T, X = np.linspace(0, 0.05, 6), np.linspace(0, 1, 7)
-    features = from_grid([xi * I(xi * u0), psi], T, X, X, noise="white", truncation=2, scale=1.0)
-    features.bphz.taylor = "ignore"                  # xi I[xi] is cut out below the root: keep its leading term
-    return features, cumulative(features, 3), torch.outer(torch.sin(torch.as_tensor(X)), torch.cos(torch.as_tensor(X)))
-
-
-def test_a_counterterm_that_depends_on_a_field_needs_condition_on():
-    features, W, U0 = _field_dependent()
-    assert features.build(W, U0, renormalized=False).shape == (3, 6, 7, 7, 2)
-    with pytest.raises(NotImplementedError, match="condition_on"):
-        features.build(W, U0)
-    first, second = features.condition_on(U0), features.condition_on(2 * U0)
-    assert not features.bphz.fields                     # the original is unchanged
-    assert torch.allclose(second.build(W)[..., 0], 2 * first.build(W)[..., 0], rtol=1e-12, atol=1e-12)
-    assert torch.equal(first.build(W, renormalized=False), features.build(W, U0, renormalized=False))
-    # the counterterm is -E[xi I[xi u0]], linear in u0
-    c1, c2 = (f.build(W, renormalized=False)[..., 0] - f.build(W)[..., 0] for f in (first, second))
-    assert float(c1.abs().max()) > 0 and torch.allclose(c2, 2 * c1, rtol=1e-12, atol=1e-12)
-
-
-def test_fixed_fields_cannot_be_replaced():
-    features, W, U0 = _field_dependent()
-    fixed = features.condition_on(U0)
-    with pytest.raises(ValueError, match="fixed by condition_on"):
-        fixed.build(W, U0)
-    with pytest.raises(ValueError, match="one path per field"):
-        features.condition_on(U0.expand(3, 7, 7))
+    features = from_grid([psi * u0, psi], T, X, X, noise="white", truncation=2, scale=1.0)
+    W, U0 = cumulative(features, 3), torch.outer(torch.sin(torch.as_tensor(X)), torch.cos(torch.as_tensor(X)))
     with pytest.raises(ValueError, match="either as U0 or in fields"):
         features.build(W, U0, fields={"u0": torch.zeros(6, 7, 7)})
     with pytest.raises(ValueError, match="Unknown fields"):
@@ -224,15 +199,6 @@ def test_derivative_beyond_the_grid():
     with pytest.raises(ValueError, match="axis y, but the grid has 1 spatial axis"):
         from_grid([Dy(psi)], np.linspace(0, 0.1, 11), np.linspace(0, 1, 9), noise="white", truncation=4,
                   scale=1.0)
-
-
-def test_solver_of(tmp_path):
-    data = tmp_path / "data.mat"
-    data.write_bytes(b"")
-    Path(f"{data}.solver.json").write_text(json.dumps({"substeps": 5, "hopf_cole": False}))
-    assert solver_of(data) == {"solver": "stabilised", "substeps": 5}
-    Path(f"{data}.solver.json").write_text(json.dumps({"substeps": 1, "hopf_cole": True}))
-    assert solver_of(data) == {"solver": "hopf-cole", "substeps": 1}
 
 
 # ---------------------------------------------------------------------------------------------------- type checkers

@@ -103,7 +103,7 @@ class BPHZ:
         if kind not in self.fields:
             raise NotImplementedError(
                 f"A counterterm depends on the field {kind}: the expectations are conditioned on its fixed path. "
-                f"Give it to BPHZ as fields={{{kind!r}: ...}}, or use Features.condition_on.")
+                f"Give it to BPHZ as fields={{{kind!r}: ...}}.")
         self.conditioned = True
         return self.fields[kind]
 
