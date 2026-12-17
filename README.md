@@ -68,10 +68,9 @@ KPZ = [psi, I(Dx(psi)**2)]
 PAM = [psi, xi * psi, I(xi * psi)]
 
 from_grid(PHI43, T, X, Y, Z, noise="lattice", scale=1.0, solver="stabilised", substeps=5)
-from_grid(RD, T, X, noise="white", truncation=16, scale=0.1, boundary="dirichlet", kappa=0)
-from_grid(KPZ, T, X, noise="kpz", truncation=16, scale=0.1, solver="hopf-cole", substeps=1, stencil="centred",
-          kappa=0)
-from_grid(PAM, T, X, noise="white", truncation=16, scale=0.1, kappa=0)
+from_grid(RD, T, X, noise="white", truncation=16, scale=0.1, boundary="dirichlet")
+from_grid(KPZ, T, X, noise="kpz", truncation=16, scale=0.1, solver="hopf-cole", substeps=1, stencil="centred")
+from_grid(PAM, T, X, noise="white", truncation=16, scale=0.1)
 ```
 
 Each tree is named by `str(tree)`, e.g. `I[(Dx I[xi])^2]`; `features.names` lists the channels and
@@ -90,7 +89,7 @@ Dx(psi**2)       # TypeError: Dx(I[xi]^2): only I(...) and fields can be differe
 
 ```python
 from_grid(trees, T, X, noise=..., truncation=..., domain=None, scale=..., solver="nors", substeps=None,
-          boundary="periodic", stencil=None, eps=1.0, kappa="1/100", scaled_input=False,
+          boundary="periodic", stencil=None, eps=1.0, scaled_input=False,
           taylor="raise", dtype=torch.float64)
 from_grid(trees, T, X, Y, noise=..., truncation=..., scale=..., solver="nors", stencil=None, ...)
 from_grid(trees, T, X, Y, Z, noise="lattice", scale=..., ...)
@@ -109,7 +108,6 @@ The number of axes sets the dimension. `T` and the spatial axes are uniform 1D a
 | `boundary` | 1D only: `"periodic"`, `"dirichlet"` or `"neumann"`. 2D and lattice grids are periodic. |
 | `stencil` | Derivative stencil: `None` (1D backward, 2D centred), or `"backward"` / `"centred"`, the NORS stencils for grids that store both endpoints. |
 | `eps` | Diffusion coefficient. |
-| `kappa` | Noise degree is −(d+2)/2 − κ. κ > 0 gives counterterms to logarithmically divergent trees (degree 0). `kappa=0` reproduces the 1D NORS graphs. |
 | `scaled_input` | `True` when W already includes σ. |
 | `taylor` | `"raise"` refuses counterterms that need derivative counterterms; `"ignore"` keeps the leading one. |
 | `dtype` | `torch.float64`; `float32` only without a noise law (cast results with `output_dtype` instead). |

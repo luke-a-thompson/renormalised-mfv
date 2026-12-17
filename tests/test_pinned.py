@@ -23,17 +23,17 @@ PHI4 = [psi, psi**2, psi**3, I(psi**3), I(psi**2) * psi]
 # name -> (trees, spatial axes, options of from_grid)
 CASES = {
     "1d-nors-white": (RD, (X1,), dict(noise="white", truncation=4, scale=0.7)),
-    "1d-nors-kpz-centred": (KPZ, (X1,), dict(noise="kpz", truncation=4, scale=0.7, stencil="centred", kappa=0)),
+    "1d-nors-kpz-centred": (KPZ, (X1,), dict(noise="kpz", truncation=4, scale=0.7, stencil="centred")),
     "1d-nors-dirichlet": (RD + [Dx(psi) * Dx(u0)], (X1,), dict(
         noise="white", truncation=4, scale=0.7, boundary="dirichlet")),
-    "1d-nors-subsampled": (PAM, (X1,), dict(noise="white", truncation=4, scale=0.7, domain=2.0, kappa=0)),
+    "1d-nors-subsampled": (PAM, (X1,), dict(noise="white", truncation=4, scale=0.7, domain=2.0)),
     "1d-nors-raw": (RD, (X1,), dict(noise=None, scale=0.7, boundary="neumann")),
     "1d-stabilised-white": (RD + [Dx(psi)**2], (X1,), dict(
         noise="white", truncation=4, scale=0.7, solver="stabilised", substeps=3)),
     "1d-stabilised-dirichlet": (PAM + [u0], (X1,), dict(
         noise="white", truncation=4, scale=0.7, solver="stabilised", substeps=2, boundary="dirichlet")),
     "1d-hopf-cole": (KPZ, (X1,), dict(
-        noise="kpz", truncation=4, scale=0.7, solver="hopf-cole", substeps=2, stencil="centred", kappa=0)),
+        noise="kpz", truncation=4, scale=0.7, solver="hopf-cole", substeps=2, stencil="centred")),
     "1d-lattice": (PHI4, (X3,), dict(noise="lattice", scale=0.7, scaled_input=True)),
     "2d-nors-white": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (X2, X2), dict(
         noise="white", truncation=(2, 3), scale=0.7)),

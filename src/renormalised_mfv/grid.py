@@ -22,7 +22,6 @@ from .mfv.solver import read_solver
 from .symbols import Tree, check_trees
 
 AxisLike = Union[Sequence[float], np.ndarray, torch.Tensor]
-Degree = Union[int, str, Fraction]
 NoiseLaw = Literal["white", "kpz", "lattice"]
 Solver = Literal["nors", "stabilised", "hopf-cole"]
 Boundary = Literal["periodic", "dirichlet", "neumann"]
@@ -32,6 +31,8 @@ Taylor = Literal["raise", "ignore"]
 _LAWS = ("white", "kpz", "lattice", None)
 _SOLVERS = ("nors", "stabilised", "hopf-cole")
 _BOUNDARIES = ("periodic", "dirichlet", "neumann")
+# The noise has degree just below −(d+2)/2, so that trees of degree 0 (logarithmically divergent) get counterterms.
+KAPPA = Fraction(1, 100)
 
 
 class SolverSpec(TypedDict):
@@ -52,36 +53,36 @@ def solver_of(data_path: str | PathLike) -> SolverSpec:
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["white", "kpz"],
               truncation: int, domain: float | None = None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
-              stencil: Stencil | None = None, eps: float = 1.0, kappa: Degree = "1/100",
+              stencil: Stencil | None = None, eps: float = 1.0,
               scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 1D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["lattice"] | None,
               scale: float, solver: Solver = "nors", substeps: int | None = None, boundary: Boundary = "periodic",
               stencil: Stencil | None = None, eps: float = 1.0,
-              kappa: Degree = "1/100", scaled_input: bool = False, taylor: Taylor = "raise",
+              scaled_input: bool = False, taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *, noise: Literal["white"],
               truncation: int | tuple[int, int], domain: float | tuple[float, float] | None = None,
               scale: float, solver: Solver = "nors", substeps: int | None = None,
-              stencil: Stencil | None = None, eps: float = 1.0, kappa: Degree = "1/100",
+              stencil: Stencil | None = None, eps: float = 1.0,
               scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *,
               noise: Literal["lattice"] | None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, stencil: Stencil | None = None, eps: float = 1.0,
-              kappa: Degree = "1/100", scaled_input: bool = False, taylor: Taylor = "raise",
+              scaled_input: bool = False, taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 3D and up: lattice noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, Z: AxisLike, /, *more: AxisLike,
               noise: Literal["lattice"], scale: float, solver: Solver = "nors", substeps: int | None = None,
-              eps: float = 1.0, kappa: Degree = "1/100", scaled_input: bool = False, taylor: Taylor = "raise",
+              eps: float = 1.0, scaled_input: bool = False, taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
 def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: NoiseLaw | None,
               truncation: int | tuple[int, int] | None = None,
               domain: float | tuple[float, float] | None = None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
-              stencil: Stencil | None = None, eps: float = 1.0, kappa: Degree = "1/100",
+              stencil: Stencil | None = None, eps: float = 1.0,
               scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features:
     """Features of ``trees`` on the grid T × axes, one channel per tree in the given order.
 
@@ -101,8 +102,6 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
                   distinct periodic points), "backward" or "centred" for the NORS endpoint stencils of grids that
                   store both endpoints.
     eps           diffusion coefficient.
-    kappa         noise degree −(d+2)/2 − kappa; kappa > 0 makes trees of degree 0 (logarithmically divergent)
-                  receive counterterms. The heat kernel has degree 2.
     scaled_input  W already carries σ.
     taylor        "raise" refuses counterterms that would need derivative counterterms; "ignore" keeps the leading one.
     dtype         float64, or float32 without a noise law (cast with build_batches(output_dtype=...) otherwise).
@@ -119,7 +118,7 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
             scheme = scheme_1d(T, *axes, boundary=boundary, **law)
         else:
             scheme = scheme_2d(T, *axes, **law)
-    return Features(trees, scheme, noise_degree=Fraction(-(dim + 2), 2) - Fraction(str(kappa)),
+    return Features(trees, scheme, noise_degree=Fraction(-(dim + 2), 2) - KAPPA,
                     scale=1.0 if scaled_input else scale, taylor=taylor, product_rule=solver == "hopf-cole", eps=eps,
                     dtype=dtype)
 
