@@ -28,7 +28,8 @@ Derivative = Literal["backward", "centred"]
 _LAWS = ("white", "kpz", "lattice", None)
 _SOLVERS = ("nors", "stabilised", "hopf-cole")
 _BOUNDARIES = ("periodic", "dirichlet", "neumann")
-# The noise has degree just below −(d+2)/2, so that trees of degree 0 (logarithmically divergent) get counterterms.
+# By default the noise has degree just below −(d+2)/2, so that trees of degree 0 (logarithmically divergent) get
+# counterterms.
 KAPPA = Fraction(1, 100)
 
 
@@ -37,33 +38,35 @@ KAPPA = Fraction(1, 100)
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["white", "kpz"],
               truncation: int, scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
-              derivative: Derivative | None = None, eps: float = 1.0,
+              derivative: Derivative | None = None, eps: float = 1.0, kappa: Fraction | int = KAPPA,
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 1D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["lattice"] | None,
               scale: float, solver: Solver = "nors", substeps: int | None = None, boundary: Boundary = "periodic",
-              derivative: Derivative | None = None, eps: float = 1.0,
+              derivative: Derivative | None = None, eps: float = 1.0, kappa: Fraction | int = KAPPA,
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *, noise: Literal["white"],
               truncation: int | tuple[int, int],
               scale: float, solver: Solver = "nors", substeps: int | None = None,
-              derivative: Derivative | None = None, eps: float = 1.0,
+              derivative: Derivative | None = None, eps: float = 1.0, kappa: Fraction | int = KAPPA,
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *,
               noise: Literal["lattice"] | None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, derivative: Derivative | None = None, eps: float = 1.0,
+              kappa: Fraction | int = KAPPA,
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 3D and up: lattice noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, Z: AxisLike, /, *more: AxisLike,
               noise: Literal["lattice"], scale: float, solver: Solver = "nors", substeps: int | None = None,
-              eps: float = 1.0, dtype: torch.dtype = torch.float64) -> Features: ...
+              eps: float = 1.0, kappa: Fraction | int = KAPPA, dtype: torch.dtype = torch.float64) -> Features: ...
 def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: NoiseLaw | None,
               truncation: int | tuple[int, int] | None = None,
               scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
-              derivative: Derivative | None = None, eps: float = 1.0, dtype: torch.dtype = torch.float64) -> Features:
+              derivative: Derivative | None = None, eps: float = 1.0, kappa: Fraction | int = KAPPA,
+              dtype: torch.dtype = torch.float64) -> Features:
     """Features of ``trees`` on the grid T × axes, one channel per tree in the given order.
 
     noise         the law of the noise: "white" (1D, 2D) or "kpz" (1D), sin/cos noise as the generators'
@@ -79,6 +82,8 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
                   "dirichlet" and "neumann" grids store both endpoints.
     derivative    the difference for Dx, Dy: "backward" (the 1D default) or "centred" (the 2D default).
     eps           diffusion coefficient.
+    kappa         the noise has degree −(d+2)/2 − kappa. Trees of negative degree get counterterms, so with the
+                  default 1/100 trees of degree 0 do too; kappa=0 leaves them raw.
     dtype         float64, or float32 without a noise law (cast the result otherwise).
     """
     dim = len(axes)
@@ -93,7 +98,7 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
             scheme = scheme_1d(T, *axes, boundary=boundary, **law)
         else:
             scheme = scheme_2d(T, *axes, **law)
-    return Features(trees, scheme, noise_degree=Fraction(-(dim + 2), 2) - KAPPA,
+    return Features(trees, scheme, noise_degree=Fraction(-(dim + 2), 2) - Fraction(kappa),
                     scale=scale, product_rule=solver == "hopf-cole", eps=eps,
                     dtype=dtype)
 
