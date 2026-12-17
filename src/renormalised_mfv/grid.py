@@ -51,7 +51,7 @@ def solver_of(data_path: str | PathLike) -> SolverSpec:
 # ---------------------------------------------------------------------------------------------------- from_grid
 @overload    # 1D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["white", "kpz"],
-              truncation: int, domain: float | None = None, scale: float, solver: Solver = "nors",
+              truncation: int, period: float | None = None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
               stencil: Stencil | None = None, eps: float = 1.0,
               taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
@@ -63,7 +63,7 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Lite
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *, noise: Literal["white"],
-              truncation: int | tuple[int, int], domain: float | tuple[float, float] | None = None,
+              truncation: int | tuple[int, int], period: float | tuple[float, float] | None = None,
               scale: float, solver: Solver = "nors", substeps: int | None = None,
               stencil: Stencil | None = None, eps: float = 1.0,
               taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
@@ -80,7 +80,7 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, Z: A
               dtype: torch.dtype = torch.float64) -> Features: ...
 def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: NoiseLaw | None,
               truncation: int | tuple[int, int] | None = None,
-              domain: float | tuple[float, float] | None = None, scale: float, solver: Solver = "nors",
+              period: float | tuple[float, float] | None = None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
               stencil: Stencil | None = None, eps: float = 1.0,
               taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features:
@@ -90,28 +90,28 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
                   WN_space_time and WN_space_time_KPZ; "lattice", one independent value per grid cell, in any
                   dimension; None for raw features only.
     truncation    "white" and "kpz": the generator's J, J + 1 modes in 1D, J per axis in 2D (an int or a pair).
-    domain        "white" and "kpz": the generator's domain length (a pair in 2D) when the grid is a spatial
-                  subsample; by default the grid's own extent.
+    period        "white" and "kpz": the period of the generator's noise (a pair in 2D); by default that of
+                  the grid, points × spacing.
     scale         the noise amplitude σ: rates are σ (W_n − W_{n−1}) / dt.
     solver        "nors", the discretization of the published NORS runs; "stabilised", the solver of the data;
                   "hopf-cole" (1D), stabilised for the logarithm of a stochastic heat equation.
                   ``**solver_of(data_path)`` gives solver and substeps.
     substeps      "stabilised" and "hopf-cole": implicit steps between two stored times.
     boundary      1D: "periodic", "dirichlet" or "neumann". 2D and lattice grids are periodic.
-    stencil       spatial derivative: None for the grid's default (1D backward; 2D the centred difference on
-                  distinct periodic points), "backward" or "centred" for the NORS endpoint stencils of grids that
-                  store both endpoints.
+                  A periodic axis holds the distinct points of a ring: do not repeat the first point at the end.
+                  "dirichlet" and "neumann" grids store both endpoints.
+    stencil       spatial derivative: "backward" (the 1D default) or "centred" (the 2D default).
     eps           diffusion coefficient.
     taylor        "raise" refuses counterterms that would need derivative counterterms; "ignore" keeps the leading one.
     dtype         float64, or float32 without a noise law (cast the result otherwise).
     """
     dim = len(axes)
     trees = check_trees(trees, dim)
-    _check(trees, dim, noise, truncation, domain, solver, substeps, boundary, stencil)
+    _check(trees, dim, noise, truncation, period, solver, substeps, boundary, stencil)
     if noise == "lattice":
         scheme = scheme_lattice(T, axes, scale=scale, substeps=substeps or 1, eps=eps)
     else:
-        law: dict[str, Any] = dict(noise=noise, truncation=truncation, domain=domain, scale=scale, solver=solver,
+        law: dict[str, Any] = dict(noise=noise, truncation=truncation, period=period, scale=scale, solver=solver,
                                    substeps=substeps, stencil=stencil, eps=eps, dtype=dtype)
         if dim == 1:
             scheme = scheme_1d(T, *axes, boundary=boundary, **law)
@@ -127,7 +127,7 @@ def _one_of(name: str, value: object, allowed: Sequence[object]) -> None:
         raise ValueError(f"{name} must be one of {', '.join(map(repr, allowed))}, not {value!r}.")
 
 
-def _check(trees: Sequence[Tree], dim: int, noise: object, truncation: object, domain: object, solver: object,
+def _check(trees: Sequence[Tree], dim: int, noise: object, truncation: object, period: object, solver: object,
            substeps: object, boundary: object, stencil: object) -> None:
     if dim == 0:
         raise TypeError("Give the time axis T and at least one spatial axis.")
@@ -148,8 +148,8 @@ def _check(trees: Sequence[Tree], dim: int, noise: object, truncation: object, d
             raise ValueError(f"noise={noise!r} needs truncation=J, the generator's truncation.")
         if dim == 1 and type(truncation) is not int:
             raise ValueError("In 1D the truncation is one integer J (J + 1 modes).")
-    elif truncation is not None or domain is not None:
-        raise ValueError(f"truncation and domain describe 'white' and 'kpz' noise, not noise={noise!r}.")
+    elif truncation is not None or period is not None:
+        raise ValueError(f"truncation and period describe 'white' and 'kpz' noise, not noise={noise!r}.")
 
     if solver == "nors":
         if substeps is not None:

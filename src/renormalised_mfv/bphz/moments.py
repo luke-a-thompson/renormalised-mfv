@@ -54,13 +54,12 @@ class LinearMoments:
             raise ValueError("Fourier covariances require translation invariance.")
         self.space = tuple(range(-scheme.dim, 0))
         self.offset = scheme.lag
-        delta = torch.zeros(scheme.periodic_shape, dtype=torch.float64)
-        delta.flatten()[0] = 1.
-        impulse = scheme._from_periodic(delta)
-        self.A = torch.fft.fftn(scheme._to_periodic(scheme.step(impulse)), dim=self.space)
+        impulse = torch.zeros(scheme.shape, dtype=torch.float64)
+        impulse.flatten()[0] = 1.
+        self.A = torch.fft.fftn(scheme.step(impulse), dim=self.space)
         response = scheme.advance(torch.zeros_like(impulse), impulse)
-        self.B = torch.fft.fftn(scheme._to_periodic(response), dim=self.space)
-        self.V = torch.zeros((scheme.T,) + scheme.periodic_shape, dtype=torch.float64)
+        self.B = torch.fft.fftn(response, dim=self.space)
+        self.V = torch.zeros((scheme.T,) + scheme.shape, dtype=torch.float64)
         decay = self.A.abs().square()
         power = self.B.abs().square() * scheme.spectrum
         for t in range(1, scheme.T):

@@ -26,8 +26,8 @@ from renormalised_mfv import I, from_grid, u0, xi
 psi = I(xi)                                     # the heat equation driven by the noise
 trees = [psi, u0, psi**2, psi**3, I(psi**3)]    # one channel per tree
 
-# T [nt], X [nx], Y [ny]: the grid of the data. W [N, nt, nx, ny]: its unit noise paths, W[:, 0] = 0.
-# U0 [N, nx, ny]: its initial conditions. sigma, truncation, substeps: those of its generator.
+# T [nt], X [nx], Y [ny]: the grid of the data, each periodic point once. W [N, nt, nx, ny]: its unit noise
+# paths, W[:, 0] = 0. U0 [N, nx, ny]: its initial conditions. sigma, truncation, substeps: those of its generator.
 features = from_grid(trees, T, X, Y, noise="white", truncation=9, scale=sigma, solver="stabilised", substeps=5)
 
 mfv = features.build_batches(W, U0, device="cuda")      # [N, nt, nx, ny, 5], renormalized, on the CPU
@@ -35,7 +35,8 @@ raw = features.build_batches(W, U0, renormalized=False)
 ```
 
 The counterterms are the exact expectations of the divergent trees under the generator's noise on the discrete
-scheme, so `noise`, `truncation` and `scale` must match the data. In 2D, Ψ² and Ψ³ diverge: `mfv` holds
+scheme, so `noise`, `truncation` and `scale` must match the data: the first renormalized `build` checks that W
+lies in the span of the declared noise and says what to change if it does not. In 2D, Ψ² and Ψ³ diverge: `mfv` holds
 Ψ² − E[Ψ²] and Ψ³ − 3 E[Ψ²] Ψ. In 1D these trees are finite and `mfv` equals `raw`.
 
 Other grids:
@@ -69,6 +70,11 @@ finds one. What is not a tree (`xi * xi`, `Dx(xi)`, `Dx(psi**2)`) is an error in
 
 The number of spatial axes sets the dimension. All axes are uniform 1D arrays.
 
+**A periodic axis is a ring of the points you pass: do not repeat the first point at the end.** The heat step and
+the derivatives wrap over the stored points, and the noise has the period of the ring, points × spacing. If the
+data stores both endpoints, pass `X[:-1]`, `W[..., :-1]` and `U0[..., :-1]`. Dirichlet and Neumann grids store
+both endpoints.
+
 | Argument | Choices |
 |---|---|
 | `noise` | Required. `"white"` (1D, 2D): sin/cos noise, as `WN_space_time`. `"kpz"` (1D): the same with the mollifier weights of `WN_space_time_KPZ`. `"lattice"` (any dimension): one independent value per grid cell. `None`: raw features only. |
@@ -77,8 +83,8 @@ The number of spatial axes sets the dimension. All axes are uniform 1D arrays.
 | `solver` | `"nors"` (default): the discretization of the NORS feature layers. `"stabilised"`: the data's solver. `"hopf-cole"` (1D): as `"stabilised"`, for log-transformed data. |
 | `substeps` | `"stabilised"` and `"hopf-cole"`, required: implicit steps between stored times. |
 | `boundary` | 1D: `"periodic"` (default), `"dirichlet"` or `"neumann"`. 2D and lattice grids are periodic. |
-| `domain` | `"white"` and `"kpz"`: the generator's domain length when the grid is a spatial subsample of it. |
-| `stencil` | Derivative stencil: `None` (1D backward, 2D centred), `"backward"` or `"centred"`. |
+| `period` | `"white"` and `"kpz"`: the period of the generator's noise when it is not that of the grid, for example when the generator built its noise on a grid with both endpoints but its solver wraps over all of them. |
+| `stencil` | Derivative stencil: `"backward"` (1D default) or `"centred"` (2D default). |
 | `eps` | Diffusion coefficient, 1 by default. |
 | `taylor` | `"raise"` (default) refuses counterterms that need derivative counterterms; `"ignore"` keeps the leading one. |
 | `dtype` | `torch.float64`; `float32` only without a noise law. |

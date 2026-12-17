@@ -174,6 +174,54 @@ def test_invalid_settings_say_why(call, message):
         call(np.linspace(0, 0.1, 11), np.linspace(0, 1, 9))
 
 
+# ---------------------------------------------------------------------------------------------------- grids
+RING = np.linspace(0, 1, 16, endpoint=False)             # a periodic grid: each point once
+TIMES = np.linspace(0, 0.05, 6)
+
+
+def test_a_periodic_grid_is_a_ring():
+    """The heat step and the derivative wrap over the stored points; the noise has the period of the ring."""
+    n, dx, dt = len(RING), RING[1] - RING[0], TIMES[1] - TIMES[0]
+    scheme = from_grid([Dx(psi)], TIMES, RING, noise="white", truncation=4, scale=1.0).scheme
+    laplacian = -2 * np.eye(n) + np.roll(np.eye(n), 1, 0) + np.roll(np.eye(n), -1, 0)
+    step = scheme.step(torch.eye(n, dtype=torch.float64)).numpy()
+    assert np.allclose(step, np.linalg.inv(np.eye(n) - dt * laplacian / dx**2), atol=1e-12)
+    f = torch.sin(2 * torch.pi * torch.as_tensor(RING))
+    assert torch.allclose(scheme.derivative(f, 0), (f - torch.roll(f, 1, 0)) / dx)
+    x = torch.as_tensor(RING)
+    assert torch.allclose(scheme.basis[0][1], 2 ** 0.5 * torch.cos(2 * torch.pi * x))    # period 1 = 16 dx
+    assert scheme.stationary
+
+
+def test_a_repeated_endpoint_is_refused():
+    closed = np.linspace(0, 1, 17)                       # the last point repeats the first
+    good = from_grid([psi, psi**2], TIMES, RING, noise="white", truncation=4, scale=1.0)
+    W = cumulative(good, 3)
+    repeated = torch.cat((W, W[..., :1]), dim=-1)
+    features = from_grid([psi, psi**2], TIMES, closed, noise="white", truncation=4, scale=1.0)
+    with pytest.raises(ValueError, match="the last point repeats the first"):
+        features.build(repeated)
+    with pytest.raises(ValueError, match="the last point repeats the first"):
+        features.build_batches(repeated.numpy().astype(np.float32))
+    features.build(repeated, renormalized=False)         # raw features do not depend on the noise law
+    declared = from_grid([psi, psi**2], TIMES, closed, noise="white", truncation=4, scale=1.0, period=1.0)
+    declared.build(repeated)                             # a solver that wraps over all stored points
+
+
+@pytest.mark.parametrize("options", [dict(truncation=4, period=2.0), dict(truncation=2)])
+def test_noise_of_another_law_is_refused(options):
+    W = cumulative(from_grid([psi], TIMES, RING, noise="white", truncation=4, scale=1.0), 3)
+    features = from_grid([psi, psi**2], TIMES, RING, noise="white", scale=1.0, **options)
+    with pytest.raises(ValueError, match="truncation and period must be those of the data generator"):
+        features.build(W)
+
+
+def test_single_precision_noise_of_the_law_is_accepted():
+    features = from_grid([psi, psi**2], TIMES, RING, noise="white", truncation=4, scale=1.0)
+    W = cumulative(features, 3).numpy().astype(np.float32)
+    assert features.build_batches(W).shape == (3, len(TIMES), len(RING), 2)
+
+
 def test_derivative_beyond_the_grid():
     from renormalised_mfv import Dy
     with pytest.raises(ValueError, match="axis y, but the grid has 1 spatial axis"):

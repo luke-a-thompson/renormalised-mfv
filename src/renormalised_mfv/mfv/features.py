@@ -46,6 +46,7 @@ class Features:
         self.degrees = {XI: Fraction(noise_degree), INT: Fraction(2), **{field: Fraction(2) for field in self.fields}}
         self.bphz = BPHZ(scheme, self.degrees, taylor=taylor)
         self._plans: dict = {}
+        self._law_checked = scheme.basis is None         # set once W has been found in the span of the noise
         self._gradient: dict[int, tuple] = {}            # channel -> tree evaluated by the product rule
         if product_rule:
             if scheme.dim != 1 or scheme.variance is None:
@@ -54,6 +55,35 @@ class Features:
         self._direct = [i for i in range(len(self.trees)) if i not in self._gradient]
 
     # ------------------------------------------------------------------ inputs
+    def _check_law(self, W: Any) -> None:
+        """Once, before the first renormalized values: W must lie in the span of the noise that the scheme
+        declares, or the counterterms are those of another noise."""
+        if self._law_checked:
+            return
+        single = str(getattr(W, "dtype", "")).endswith("float32")
+        sample = torch.as_tensor(W[:8]).detach().to("cpu", torch.float64)
+        if sample.ndim != 2 + self.scheme.dim or tuple(sample.shape[2:]) != self.scheme.shape:
+            return                                       # build reports the shape
+        inside = sample
+        for axis, basis in enumerate(self.scheme.basis, start=2):
+            projector = torch.linalg.pinv(basis) @ basis
+            inside = torch.movedim(torch.movedim(inside, axis, -1) @ projector, -1, axis)
+        size = float(sample.norm())
+        if size == 0:
+            return
+        residual = float((sample - inside).norm()) / size
+        if residual > (1e-4 if single else 1e-8):
+            repeated = [axis for axis in range(self.scheme.dim) if torch.equal(
+                sample.select(axis + 2, 0), sample.select(axis + 2, -1))]
+            hint = "" if not repeated else (
+                f" Along spatial axis {repeated[0]} the last point repeats the first: a periodic grid holds each "
+                "point once, so drop the last point of that axis from the grid, W and U0; or, if the solver of "
+                "the data wraps over all stored points, give the period of the generator's noise.")
+            raise ValueError(
+                f"W is not in the span of the noise that this scheme declares (relative residual {residual:.1e}): "
+                f"truncation and period must be those of the data generator.{hint}")
+        self._law_checked = True
+
     def _tensor(self, value: Any, device: torch.device | str | None = None) -> Tensor:
         if isinstance(value, np.ndarray) and not value.flags.writeable:
             value = value.copy()
@@ -111,6 +141,8 @@ class Features:
               fields: Mapping[str, Any] | None = None) -> Tensor:
         """Evaluate one differentiable batch on the device of W."""
         scheme = self.scheme
+        if renormalized:
+            self._check_law(W)
         rates = self.rates(W)
         grid = (scheme.T,) + scheme.shape
         if tuple(rates.shape[1:]) != grid:
@@ -143,6 +175,8 @@ class Features:
         def chunk(value: Any, part: slice, ndim: int) -> Any:
             return value[part] if value is not None and np.ndim(value) == ndim and len(value) == samples else value
 
+        if renormalized:
+            self._check_law(W)                           # before the chunks are cast to the features' dtype
         result = torch.empty((samples,) + grid + (len(self.names),), dtype=self.dtype)
         with torch.no_grad():
             for first in range(0, samples, batch_size):

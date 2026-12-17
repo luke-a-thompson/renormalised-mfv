@@ -14,7 +14,10 @@ from renormalised_mfv import Dx, Dy, Field, I, from_grid, u0, xi
 PINNED = Path(__file__).with_name("pinned.npz")
 psi = I(xi)
 T = np.linspace(0, 0.05, 6)
-X1, X2, X3 = np.linspace(0, 1, 9), np.linspace(0, 1, 7), np.linspace(0, 1, 4, endpoint=False)
+# periodic grids are rings of distinct points; Dirichlet and Neumann grids store both endpoints
+X1, X2, X3 = (np.linspace(0, 1, n, endpoint=False) for n in (8, 6, 4))
+CLOSED = np.linspace(0, 1, 9)
+REPEATED = np.linspace(0, 1, 7)      # a 2D solver that wraps over all stored points of a grid with both endpoints
 RD = [psi, u0, psi**2, I(psi), I(psi**2), I(psi**3)]
 KPZ = [psi, u0, I(Dx(psi)**2), I(Dx(psi) * Dx(u0)), I(Dx(u0)**2)]
 PAM = [psi, xi * psi, I(xi * psi), I(psi**2) * psi]
@@ -24,23 +27,25 @@ PHI4 = [psi, psi**2, psi**3, I(psi**3), I(psi**2) * psi]
 CASES = {
     "1d-nors-white": (RD, (X1,), dict(noise="white", truncation=4, scale=0.7)),
     "1d-nors-kpz-centred": (KPZ, (X1,), dict(noise="kpz", truncation=4, scale=0.7, stencil="centred")),
-    "1d-nors-dirichlet": (RD + [Dx(psi) * Dx(u0)], (X1,), dict(
+    "1d-nors-dirichlet": (RD + [Dx(psi) * Dx(u0)], (CLOSED,), dict(
         noise="white", truncation=4, scale=0.7, boundary="dirichlet")),
-    "1d-nors-subsampled": (PAM, (X1,), dict(noise="white", truncation=4, scale=0.7, domain=2.0)),
-    "1d-nors-raw": (RD, (X1,), dict(noise=None, scale=0.7, boundary="neumann")),
+    "1d-nors-longer-period": (PAM, (X1,), dict(noise="white", truncation=4, scale=0.7, period=2.0)),
+    "1d-nors-raw": (RD, (CLOSED,), dict(noise=None, scale=0.7, boundary="neumann")),
     "1d-stabilised-white": (RD + [Dx(psi)**2], (X1,), dict(
         noise="white", truncation=4, scale=0.7, solver="stabilised", substeps=3)),
-    "1d-stabilised-dirichlet": (PAM + [u0], (X1,), dict(
+    "1d-stabilised-dirichlet": (PAM + [u0], (CLOSED,), dict(
         noise="white", truncation=4, scale=0.7, solver="stabilised", substeps=2, boundary="dirichlet")),
     "1d-hopf-cole": (KPZ, (X1,), dict(
         noise="kpz", truncation=4, scale=0.7, solver="hopf-cole", substeps=2, stencil="centred")),
     "1d-lattice": (PHI4, (X3,), dict(noise="lattice", scale=0.7)),
     "2d-nors-white": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (X2, X2), dict(
         noise="white", truncation=(2, 3), scale=0.7)),
-    "2d-nors-endpoint-stencil": ([psi, Dx(psi)**2, I(Dy(psi)**2)], (X2, X2), dict(
+    "2d-nors-backward": ([psi, Dx(psi)**2, I(Dy(psi)**2)], (X2, X2), dict(
         noise="white", truncation=2, scale=0.7, stencil="backward")),
     "2d-stabilised-white": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (X2, X2), dict(
         noise="white", truncation=2, scale=0.7, solver="stabilised", substeps=2, eps=0.5)),
+    "2d-stabilised-repeated-endpoint": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (REPEATED, REPEATED), dict(
+        noise="white", truncation=2, scale=0.7, solver="stabilised", substeps=2, period=1.0)),
     "2d-field-in-counterterm": ([xi * I(xi * u0), xi * psi * u0, psi * Field("v")], (X2, X2), dict(
         noise="white", truncation=2, scale=0.7, taylor="ignore")),
     "3d-lattice": (PHI4, (X3, X3, X3), dict(noise="lattice", scale=0.7, solver="stabilised", substeps=2)),
@@ -51,7 +56,13 @@ def inputs(features, batch=2, seed=0):
     """Cumulative noise [B, T, *shape], an initial condition [*shape] and the path of the field v [T, *shape]."""
     generator = torch.Generator().manual_seed(seed)
     s = features.scheme
-    dW = torch.randn((batch, s.T - 1) + s.shape, generator=generator, dtype=torch.float64) * s.dt ** 0.5
+    if s.basis is None:
+        dW = torch.randn((batch, s.T - 1) + s.shape, generator=generator, dtype=torch.float64) * s.dt ** 0.5
+    else:                                            # in the span of the declared noise, as the data is
+        dW = torch.randn((batch, s.T - 1) + tuple(len(b) for b in s.basis), generator=generator,
+                         dtype=torch.float64) * s.dt ** 0.5
+        for axis, b in enumerate(s.basis, start=2):
+            dW = torch.movedim(torch.movedim(dW, axis, -1) @ b, -1, axis)
     W = torch.cat((torch.zeros_like(dW[:, :1]), dW.cumsum(1)), dim=1)
     points = torch.stack(torch.meshgrid(*(torch.arange(n) / (n - 1) for n in s.shape), indexing="ij")).sum(0)
     U0 = torch.sin(2 * torch.pi * points).to(torch.float64)

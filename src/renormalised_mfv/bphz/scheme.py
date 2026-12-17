@@ -47,8 +47,8 @@ class Scheme:
     with out_0 = 0. If ``inject`` is given, step(out + dt f) is step(out) + dt inject(f) instead. ``lag`` is the
     number of slices by which the source trails the output (1 for 'left', else 0) and ``silent_slice`` the slice
     that carries no increment. The initial condition is propagated by ``step``.
-    ``derivative(f, axis)`` is the spatial derivative stencil. ``duplicate`` says that the last grid point of every
-    axis repeats the first (a periodic grid stored with both endpoints).
+    ``derivative(f, axis)`` is the spatial derivative stencil. A periodic grid holds the distinct points of a
+    ring: no point is stored twice.
 
     The noise law is ``variance`` [T], the variance of each time slice of the rates, with either ``basis``, a list
     with one [modes, points] array per axis, or ``spectrum``, the eigenvalues of Q on the periodic grid. Omit all
@@ -57,7 +57,7 @@ class Scheme:
 
     def __init__(self, *, times: int, dt: float, shape: Sequence[int], step: Operator, source: str,
                  derivative: Callable[[Tensor, int], Tensor] | None = None,
-                 inject: Operator | None = None, duplicate: bool = False, variance: Any = None,
+                 inject: Operator | None = None, variance: Any = None,
                  basis: Sequence[Any] | None = None, spectrum: Any = None) -> None:
         if source not in ("right_in", "right_out", "left"):
             raise ValueError("source must be 'right_in', 'right_out' or 'left'.")
@@ -74,8 +74,6 @@ class Scheme:
         # Any: None without a noise law, which the callers check once rather than at every use
         self.variance: Any = None if variance is None else torch.as_tensor(variance, dtype=torch.float64)
         self.basis: Any = None if basis is None else [torch.as_tensor(b, dtype=torch.float64) for b in basis]
-        self.duplicate = bool(duplicate)
-        self.periodic_shape = tuple(n - 1 for n in self.shape) if duplicate else self.shape
         self._spectrum = None if spectrum is None else torch.as_tensor(spectrum, dtype=torch.float64)
         self._space = tuple(range(-self.dim, 0))
         self._kernels: dict[tuple, Tensor] = {}
@@ -145,23 +143,14 @@ class Scheme:
         return modes if self._mode_cache is None else self._mode_cache
 
     # ------------------------------------------------------------------ Fourier symbols for the exact moments
-    def _to_periodic(self, f: Tensor) -> Tensor:
-        return f[(...,) + tuple(slice(0, n) for n in self.periodic_shape)]
-
-    def _from_periodic(self, f: Tensor) -> Tensor:
-        if self.duplicate:
-            for axis in self._space:
-                f = torch.cat((f, f.narrow(axis, 0, 1)), dim=axis)
-        return f
-
     def _response(self, d: Sequence[int]) -> Tensor:
         """Response at time t to a point source at time s and the spatial origin."""
-        f = torch.zeros((self.T, self.T) + self.periodic_shape, dtype=torch.float64)
+        f = torch.zeros((self.T, self.T) + self.shape, dtype=torch.float64)
         f[(torch.arange(self.T), torch.arange(self.T)) + (0,) * self.dim] = 1.0
-        return self._to_periodic(self.derive(self.integrate(self._from_periodic(f)), d))
+        return self.derive(self.integrate(f), d)
 
     def kernel_hat(self, d: Sequence[int]) -> Tensor:
-        """[*periodic_shape, T, T] complex: entry (t, s) is the spatial Fourier transform of the kernel of D^d I
+        """[*shape, T, T] complex: entry (t, s) is the spatial Fourier transform of the kernel of D^d I
         from a source at time s to the value at time t (valid when the scheme is stationary)."""
         d = tuple(d)
         if d not in self._kernels:
@@ -170,7 +159,7 @@ class Scheme:
         return self._kernels[d]
 
     def covariance_hat(self) -> Tensor:
-        """[*periodic_shape, T, T]: Fourier transform of Cov(xi(t, x), xi(s, y)) in x - y."""
+        """[*shape, T, T]: Fourier transform of Cov(xi(t, x), xi(s, y)) in x - y."""
         return (self.spectrum[..., None, None] * torch.diag(self.variance)).to(torch.complex128)
 
     @property
@@ -178,10 +167,8 @@ class Scheme:
         """Eigenvalues of Q on the periodic grid, or None if Q is not translation invariant there."""
         if self._spectrum is None and self.basis is not None and self._stationary is not False:
             factors = []
-            for b, n in zip(self.basis, self.periodic_shape):
-                if self.duplicate and not torch.allclose(b[:, 0], b[:, -1], rtol=1e-9, atol=1e-11):
-                    return None
-                q = (b.T @ b)[:n, :n]
+            for b, n in zip(self.basis, self.shape):
+                q = b.T @ b
                 shifts = (torch.arange(n)[None, :] - torch.arange(n)[:, None]) % n
                 if not torch.allclose(q, q[0][shifts], rtol=1e-9, atol=1e-11 * float(q.abs().max())):
                     return None
@@ -194,19 +181,19 @@ class Scheme:
 
     def _translation_invariant(self, operator: Operator, max_elements: int = 2 ** 19) -> bool:
         """Every column of a translation-invariant linear operator is a shift of the first."""
-        n = math.prod(self.periodic_shape)
+        n = math.prod(self.shape)
         chunk = max(1, max_elements // n)
-        shifts = product(*(range(size) for size in self.periodic_shape))
+        shifts = product(*(range(size) for size in self.shape))
         for start in range(0, n, chunk):
             count = min(chunk, n - start)
             impulses = torch.zeros((count, n), dtype=torch.float64)
             impulses.diagonal(offset=start).fill_(1)
-            images = operator(self._from_periodic(impulses.reshape(-1, *self.periodic_shape)))
+            images = operator(impulses.reshape(-1, *self.shape))
             if start == 0:
-                origin = self._to_periodic(images[0]).clone()
+                origin = images[0].clone()
                 atol = 1e-12 * float(origin.abs().max())
             expected = torch.stack([torch.roll(origin, shift, self._space) for shift in islice(shifts, count)])
-            if not torch.allclose(images, self._from_periodic(expected), rtol=1e-9, atol=atol):
+            if not torch.allclose(images, expected, rtol=1e-9, atol=atol):
                 return False
         return True
 

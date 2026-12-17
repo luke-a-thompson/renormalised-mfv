@@ -43,7 +43,7 @@ def _implicit(n, coefficient):
     return lambda u: u @ matrix.T
 
 
-def _one_dimension(source, *, step="explicit", basis="fourier", duplicate=False):
+def _one_dimension(source, *, step="explicit", basis="fourier"):
     n, dx = 5, 0.2
     if step == "explicit":
         operator = lambda u: u + 0.2 * (_roll_sum(u, 1) - 2 * u)
@@ -53,15 +53,11 @@ def _one_dimension(source, *, step="explicit", basis="fourier", duplicate=False)
         varying = 1 + 0.5 * torch.sin(2 * math.pi * torch.arange(n, dtype=torch.float64) / n)
         operator = _implicit(n, 0.3 * (varying if step == "varying" else torch.ones(n, dtype=torch.float64)))
     slope = lambda f: (torch.roll(f, -1, -1) - torch.roll(f, 1, -1)) / (2 * dx)
-    if duplicate:                                        # the last stored point repeats the first
-        close = lambda op: lambda u: torch.cat((op(u[..., :n]), op(u[..., :n])[..., :1]), dim=-1)
-        operator, slope = close(operator), close(slope)
-    points = n + 1 if duplicate else n
-    return dict(times=4, dt=0.1, shape=(points,), step=operator, source=source, duplicate=duplicate,
+    return dict(times=4, dt=0.1, shape=(n,), step=operator, source=source,
                 derivative=lambda f, axis: slope(f),
                 variance=[1.5, 2.0, 1.2, 0.0] if source == "left" else [0.0, 2.0, 1.2, 2.8],
-                basis=[_fourier_rows(points, n) if basis == "fourier" else
-                       _random_rows(7 if basis == "oversampled" else 3, points, 7)])
+                basis=[_fourier_rows(n, n) if basis == "fourier" else
+                       _random_rows(7 if basis == "oversampled" else 3, n, 7)])
 
 
 def _two_dimensions(*, basis="fourier"):
@@ -78,7 +74,6 @@ SPECS = {                                                # name -> (keyword argu
     "1d-right_out-explicit": (lambda: _one_dimension("right_out"), True),
     "1d-left-explicit": (lambda: _one_dimension("left"), True),
     "1d-right_out-drift": (lambda: _one_dimension("right_out", step="drift"), True),
-    "1d-endpoint-stored": (lambda: _one_dimension("right_in", step="implicit", duplicate=True), True),
     "1d-noise-not-invariant": (lambda: _one_dimension("right_in", step="implicit", basis="random"), False),
     "1d-step-not-invariant": (lambda: _one_dimension("right_out", step="varying"), False),
     "1d-more-modes-than-points": (lambda: _one_dimension("right_in", step="implicit", basis="oversampled"), False),
@@ -162,7 +157,7 @@ FEATURE_CASES = [(spec, law, name, arm) for spec, law, name in CASES
 DIVERGENT = [("1d-right_in-implicit", "strongly-singular", "I[xi]^2*I[I[xi]^2]"),
              ("1d-left-explicit", "strongly-singular", "xi*I[xi]"),
              ("1d-noise-not-invariant", "strongly-singular", "xi*I[U*xi]"),
-             ("1d-endpoint-stored", "kpz-like", "(DI[xi])^2")]
+             ("1d-right_in-implicit", "kpz-like", "(DI[xi])^2")]
 
 
 @functools.lru_cache(maxsize=1)
@@ -171,8 +166,6 @@ def setup(spec, law):
     arguments = SPECS[spec][0]()
     grid = (arguments["times"],) + tuple(arguments["shape"])
     U = 1 + 0.3 * torch.sin(torch.arange(math.prod(grid), dtype=torch.float64)).reshape(grid)
-    if arguments.get("duplicate"):
-        U[..., -1] = U[..., 0]
     package = BPHZ(Scheme(**arguments), DEGREES[law], fields={"U": U[None]}, taylor="ignore")
     return package, Reference(arguments, DEGREES[law], fields={"U": U}), {"U": U[None]}
 
