@@ -46,7 +46,7 @@ class Scheme:
         'left'       out_n = step(out_{n-1} + dt f_{n-1})
     with out_0 = 0. If ``inject`` is given, step(out + dt f) is step(out) + dt inject(f) instead. ``lag`` is the
     number of slices by which the source trails the output (1 for 'left', else 0) and ``silent_slice`` the slice
-    that carries no increment. ``initial_step`` propagates the initial condition (by default ``step``).
+    that carries no increment. The initial condition is propagated by ``step``.
     ``derivative(f, axis)`` is the spatial derivative stencil. ``duplicate`` says that the last grid point of every
     axis repeats the first (a periodic grid stored with both endpoints).
 
@@ -56,7 +56,7 @@ class Scheme:
     """
 
     def __init__(self, *, times: int, dt: float, shape: Sequence[int], step: Operator, source: str,
-                 derivative: Callable[[Tensor, int], Tensor] | None = None, initial_step: Operator | None = None,
+                 derivative: Callable[[Tensor, int], Tensor] | None = None,
                  inject: Operator | None = None, duplicate: bool = False, variance: Any = None,
                  basis: Sequence[Any] | None = None, spectrum: Any = None) -> None:
         if source not in ("right_in", "right_out", "left"):
@@ -71,7 +71,6 @@ class Scheme:
         self.step, self.source, self.inject = step, source, inject
         self.derivative: Any = derivative
         self.lag, self.silent_slice = int(source == "left"), silent_slice(source, self.T)
-        self.initial_step = step if initial_step is None else initial_step
         # Any: None without a noise law, which the callers check once rather than at every use
         self.variance: Any = None if variance is None else torch.as_tensor(variance, dtype=torch.float64)
         self.basis: Any = None if basis is None else [torch.as_tensor(b, dtype=torch.float64) for b in basis]
@@ -107,10 +106,10 @@ class Scheme:
         return f
 
     def initial(self, u0: Tensor) -> Tensor:
-        """The path [B, T, *shape] of u0 [B, *shape] under the initial propagator."""
+        """The path [B, T, *shape] of u0 [B, *shape] under ``step``."""
         path = [torch.as_tensor(u0)]
         for _ in range(1, self.T):
-            path.append(self.initial_step(path[-1]))
+            path.append(self.step(path[-1]))
         return torch.stack(path, dim=1)
 
     # ------------------------------------------------------------------ the noise law in modes

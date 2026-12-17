@@ -90,7 +90,7 @@ Dx(psi**2)       # TypeError: Dx(I[xi]^2): only I(...) and fields can be differe
 
 ```python
 from_grid(trees, T, X, noise=..., truncation=..., domain=None, scale=..., solver="nors", substeps=None,
-          boundary="periodic", ic_boundary=None, stencil=None, eps=1.0, kappa="1/100", scaled_input=False,
+          boundary="periodic", stencil=None, eps=1.0, kappa="1/100", scaled_input=False,
           taylor="raise", dtype=torch.float64)
 from_grid(trees, T, X, Y, noise=..., truncation=..., scale=..., solver="nors", stencil=None, ...)
 from_grid(trees, T, X, Y, Z, noise="lattice", scale=..., ...)
@@ -107,7 +107,6 @@ The number of axes sets the dimension. `T` and the spatial axes are uniform 1D a
 | `solver` | `"nors"`: the discretization of the published NORS runs. `"stabilised"`: follow the data's solver. `"hopf-cole"` (1D): as `"stabilised"`, for log-transformed data. |
 | `substeps` | `"stabilised"` and `"hopf-cole"` only, required: implicit steps between stored times. `**solver_of("data.mat")` gives `solver` and `substeps` from `data.mat.solver.json`. |
 | `boundary` | 1D only: `"periodic"`, `"dirichlet"` or `"neumann"`. 2D and lattice grids are periodic. |
-| `ic_boundary` | 1D, `"nors"` only: boundary for the heat flow of `u0`; by default `boundary`. |
 | `stencil` | Derivative stencil: `None` (1D backward, 2D centred), or `"backward"` / `"centred"`, the NORS stencils for grids that store both endpoints. |
 | `eps` | Diffusion coefficient. |
 | `kappa` | Noise degree is −(d+2)/2 − κ. κ > 0 gives counterterms to logarithmically divergent trees (degree 0). `kappa=0` reproduces the 1D NORS graphs. |

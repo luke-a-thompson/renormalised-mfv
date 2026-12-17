@@ -165,8 +165,6 @@ def test_raw_features_without_a_noise_law():
     (lambda T, X: from_grid([psi], T, X, X, noise="white", truncation=4, scale=1.0, boundary="dirichlet"),
      "periodic"),
     (lambda T, X: from_grid([psi], T, X, noise=None, scale=1.0, boundary="D"), "boundary must be one of"),
-    (lambda T, X: from_grid([psi], T, X, noise="white", truncation=4, scale=1.0, solver="stabilised",
-                            substeps=2, ic_boundary="dirichlet"), "one boundary"),
     (lambda T, X: from_grid([I(xi * Field("v"))], T, X, noise="white", truncation=4, scale=1.0).build(
         torch.zeros(1, 11, 9)), "Missing the paths"),
     (lambda T, X: from_grid([psi], T, X, noise=None, scale=1.0, stencil="forward"), "stencil"),

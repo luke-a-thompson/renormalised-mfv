@@ -207,7 +207,7 @@ class Features:
             if scheme.lag:
                 cumulative = cumulative + delta
             if fields and n + 1 < scheme.T:
-                fields[INITIAL] = scheme.initial_step(fields[INITIAL])
+                fields[INITIAL] = scheme.step(fields[INITIAL])
         if next(iterator, None) is not None:
             raise ValueError(f"Expected exactly {scheme.T - 1} increments.")
         return outputs, noise

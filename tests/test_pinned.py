@@ -24,8 +24,8 @@ PHI4 = [psi, psi**2, psi**3, I(psi**3), I(psi**2) * psi]
 CASES = {
     "1d-nors-white": (RD, (X1,), dict(noise="white", truncation=4, scale=0.7)),
     "1d-nors-kpz-centred": (KPZ, (X1,), dict(noise="kpz", truncation=4, scale=0.7, stencil="centred", kappa=0)),
-    "1d-nors-dirichlet-neumann": (RD + [Dx(psi) * Dx(u0)], (X1,), dict(
-        noise="white", truncation=4, scale=0.7, boundary="dirichlet", ic_boundary="neumann")),
+    "1d-nors-dirichlet": (RD + [Dx(psi) * Dx(u0)], (X1,), dict(
+        noise="white", truncation=4, scale=0.7, boundary="dirichlet")),
     "1d-nors-subsampled": (PAM, (X1,), dict(noise="white", truncation=4, scale=0.7, domain=2.0, kappa=0)),
     "1d-nors-raw": (RD, (X1,), dict(noise=None, scale=0.7, boundary="neumann")),
     "1d-stabilised-white": (RD + [Dx(psi)**2], (X1,), dict(
@@ -82,7 +82,7 @@ def diagnostics(name, features):
     return out
 
 
-DIAGNOSED = ["1d-nors-white", "1d-nors-dirichlet-neumann", "1d-stabilised-white", "2d-nors-white", "3d-lattice"]
+DIAGNOSED = ["1d-nors-white", "1d-nors-dirichlet", "1d-stabilised-white", "2d-nors-white", "3d-lattice"]
 
 
 def everything():

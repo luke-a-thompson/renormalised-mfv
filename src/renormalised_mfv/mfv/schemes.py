@@ -137,22 +137,17 @@ def _axes(*grids: Any, dtype: torch.dtype) -> tuple[list[Tensor], list[float]]:
 # ---------------------------------------------------------------------------------------------------- schemes
 def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = None, domain: float | None = None,
               scale: float, solver: str, substeps: int | None = None, boundary: str = "periodic",
-              ic_boundary: str | None = None, stencil: str | None = None, eps: float = 1.0,
+              stencil: str | None = None, eps: float = 1.0,
               dtype: torch.dtype = torch.float64) -> Scheme:
-    """The implicit heat step on a grid that stores both endpoints, with boundary condition ``boundary`` (and
-    ``ic_boundary`` for the heat flow of the initial condition, "nors" only).
+    """The implicit heat step on a grid that stores both endpoints, with boundary condition ``boundary``.
 
     ``noise`` "white" or "kpz": truncation + 1 sin/cos modes on a domain of length ``domain`` (by default the
     extent of X); None: no noise law. ``stencil``: "backward" (also None) or "centred"."""
     (T, X), (dt, dx) = _axes(T, X, dtype=dtype)
     source, steps = "right_in" if solver == "nors" else "left", _steps(solver, substeps)
 
-    def operators(condition: str) -> dict[str, Any]:
-        small = implicit_matrix_1d(len(X), dt / steps, dx, eps, condition, dtype)
-        return _frame_step(steps, lambda j: small if j == 1 else torch.linalg.matrix_power(small, j), MatrixStep)
-
-    heat = operators(boundary)
-    initial = heat["step"] if ic_boundary in (None, boundary) else operators(ic_boundary)["step"]
+    small = implicit_matrix_1d(len(X), dt / steps, dx, eps, boundary, dtype)
+    heat = _frame_step(steps, lambda j: small if j == 1 else torch.linalg.matrix_power(small, j), MatrixStep)
     law: dict[str, Any] = {}
     if noise is not None:
         if truncation is None:
@@ -162,7 +157,7 @@ def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = Non
                "variance": _rate_variance(len(T), dt, scale, source)}
     return Scheme(
         times=len(T), dt=dt, shape=(len(X),), source=source, duplicate=boundary == "periodic",
-        initial_step=initial, **heat, **law,
+        **heat, **law,
         derivative=lambda f, axis: endpoint_derivative(f, axis=0, dim=1, spacing=dx, centred=stencil == "centred"))
 
 
