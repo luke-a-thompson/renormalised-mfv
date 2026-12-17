@@ -100,29 +100,29 @@ def _dx(n):
 
 
 def psi(n):
-    return integral(xi(n), _zero(n))
+    return integral(xi(), _zero(n))
 
 
 def dpsi(n):
-    return integral(xi(n), _dx(n))
+    return integral(xi(), _dx(n))
 
 
 LINEAR = {                                               # every root factor has at most one noise
-    "xi^2": lambda n: product(xi(n), xi(n)),
-    "xi*I[xi]": lambda n: product(xi(n), psi(n)),
+    "xi^2": lambda n: product(xi(), xi()),
+    "xi*I[xi]": lambda n: product(xi(), psi(n)),
     "I[xi]^2": lambda n: product(psi(n), psi(n)),
     "(DI[xi])^2": lambda n: product(dpsi(n), dpsi(n)),
-    "xi*DI[xi]": lambda n: product(xi(n), dpsi(n)),
+    "xi*DI[xi]": lambda n: product(xi(), dpsi(n)),
     "I[xi]^4": lambda n: product(*[psi(n)] * 4),
     "(Dxi)*I[Dxi]": lambda n: product(((XI, _dx(n), ()),), integral(((XI, _dx(n), ()),), _zero(n))),
-    "U*xi*I[xi]": lambda n: product(field("U", _zero(n)), xi(n), psi(n)),
-    "xi*I[U*xi]": lambda n: product(xi(n), integral(product(field("U", _zero(n)), xi(n)), _zero(n))),
+    "U*xi*I[xi]": lambda n: product(field("U", _zero(n)), xi(), psi(n)),
+    "xi*I[U*xi]": lambda n: product(xi(), integral(product(field("U", _zero(n)), xi()), _zero(n))),
 }
 NESTED = {                                               # a root factor is itself nonlinear in the noise
     "I[xi]^2*I[I[xi]^2]": lambda n: product(psi(n), psi(n), integral(product(psi(n), psi(n)), _zero(n))),
-    "I[xi]^2*I[xi^2]": lambda n: product(psi(n), psi(n), integral(product(xi(n), xi(n)), _zero(n))),
+    "I[xi]^2*I[xi^2]": lambda n: product(psi(n), psi(n), integral(product(xi(), xi()), _zero(n))),
     "I[xi]*I[I[xi]^3]": lambda n: product(psi(n), integral(product(*[psi(n)] * 3), _zero(n))),
-    "xi*I[xi*I[xi]^2]": lambda n: product(xi(n), integral(product(xi(n), psi(n), psi(n)), _zero(n))),
+    "xi*I[xi*I[xi]^2]": lambda n: product(xi(), integral(product(xi(), psi(n), psi(n)), _zero(n))),
     "(DI[(DI[xi])^2])^2": lambda n: product(*[integral(product(dpsi(n), dpsi(n)), _dx(n))] * 2),
 }
 SIX = {"I[xi]^3*I[I[xi]^3]": lambda n: product(*[psi(n)] * 3, integral(product(*[psi(n)] * 3), _zero(n)))}
@@ -237,8 +237,8 @@ def test_nonstationary_right_source_with_noise_at_zero(source):
     assert not scheme.stationary
     package = BPHZ(scheme, DEGREES["strongly-singular"])
     for a, b, expected in [
-        (xi(1), xi(1), [3., 1., 0., 2.]),
-        (xi(1), psi(1), [0., 1., 0., 2.]),
+        (xi(), xi(), [3., 1., 0., 2.]),
+        (xi(), psi(1), [0., 1., 0., 2.]),
         (psi(1), psi(1), [0., 1., 1., 3.]),
     ]:
         variance = torch.tensor(expected, dtype=torch.float64)[:, None] * torch.tensor([1., 4.])
@@ -366,7 +366,7 @@ def test_nothing_is_subtracted_when_no_tree_is_divergent(spec):
 # ---------------------------------------------------------------------- what the package refuses
 def test_refuses_a_counterterm_that_needs_taylor_terms():
     scheme = Scheme(**_one_dimension("right_in", step="implicit"))
-    tree = product(xi(1), integral(product(xi(1), psi(1), psi(1)), (0,)))            # xi I[xi] of degree -6/5 inside
+    tree = product(xi(), integral(product(xi(), psi(1), psi(1)), (0,)))            # xi I[xi] of degree -6/5 inside
     sample = torch.zeros((1, 4, 5), dtype=torch.float64)
     with pytest.raises(NotImplementedError, match="derivative counterterms"):
         BPHZ(scheme, {XI: Fraction(-8, 5), INT: 2}).evaluate([tree], sample)
@@ -375,9 +375,9 @@ def test_refuses_a_counterterm_that_needs_taylor_terms():
 
 def test_refuses_a_diagram_that_is_not_series_parallel():
     scheme = Scheme(**_one_dimension("right_in", step="implicit"))
-    chain = integral(product(xi(1), integral(product(xi(1), integral(product(xi(1), xi(1)), (0,))), (0,))), (0,))
+    chain = integral(product(xi(), integral(product(xi(), integral(product(xi(), xi()), (0,))), (0,))), (0,))
     with pytest.raises(NotImplementedError, match="series-parallel"):               # one pairing is the graph K4
-        BPHZ(scheme, {XI: -3, INT: 2}, taylor="ignore").counterterm(product(xi(1), xi(1), chain))
+        BPHZ(scheme, {XI: -3, INT: 2}, taylor="ignore").counterterm(product(xi(), xi(), chain))
 
 
 @pytest.mark.parametrize("spec", ["1d-step-not-invariant", "2d-noise-not-invariant"])

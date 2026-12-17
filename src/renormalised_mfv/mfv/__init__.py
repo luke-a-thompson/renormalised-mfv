@@ -1,4 +1,4 @@
-"""Build raw and renormalized model feature vectors with Features.from_grid."""
+"""Raw and renormalized model feature vectors: Features, and the schemes that from_grid binds it to."""
 
 from .features import Features
 

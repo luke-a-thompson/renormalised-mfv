@@ -40,21 +40,25 @@ class Scheme:
         'right_in'   out_n = step(out_{n-1} + dt f_n)
         'right_out'  out_n = step(out_{n-1}) + dt f_n
         'left'       out_n = step(out_{n-1} + dt f_{n-1})
-    with out_0 = 0. If ``inject`` is given, step(out + dt f) is step(out) + dt inject(f) instead. ``lag`` is the number of slices by which the source trails the output (1 for 'left', else
-    0) and ``silent_slice`` the slice that carries no increment. ``derivative(f, axis)`` is the spatial derivative stencil. ``duplicate`` says that the last
-    grid point of every axis repeats the first (a periodic grid stored with both endpoints). ``basis`` is a list
-    with one [modes, points] array per axis; ``spectrum`` instead gives the eigenvalues of Q on the periodic grid.
-    The optional ``noise_scale`` records the amplitude already included in ``variance`` for converting unscaled
-    inputs. ``derivative_mode`` identifies the stencil for graphs that declare one.
+    with out_0 = 0. If ``inject`` is given, step(out + dt f) is step(out) + dt inject(f) instead. ``lag`` is the
+    number of slices by which the source trails the output (1 for 'left', else 0) and ``silent_slice`` the slice
+    that carries no increment. ``initial_step`` propagates the initial condition (by default ``step``).
+    ``derivative(f, axis)`` is the spatial derivative stencil. ``duplicate`` says that the last grid point of every
+    axis repeats the first (a periodic grid stored with both endpoints).
+
+    The noise law is ``variance`` [T], the variance of each time slice of the rates, with either ``basis``, a list
+    with one [modes, points] array per axis, or ``spectrum``, the eigenvalues of Q on the periodic grid. Omit all
+    three for a scheme that only evaluates raw features.
     """
 
-    def __init__(self, *, times, dt, shape, step, source, variance, derivative=None, initial_step=None, inject=None,
-                 basis=None, spectrum=None, duplicate=False, noise_scale=None, derivative_mode=None):
+    def __init__(self, *, times, dt, shape, step, source, derivative=None, initial_step=None, inject=None,
+                 duplicate=False, variance=None, basis=None, spectrum=None):
         if source not in ("right_in", "right_out", "left"):
             raise ValueError("source must be 'right_in', 'right_out' or 'left'.")
         has_covariance = basis is not None or spectrum is not None
         if (basis is not None and spectrum is not None) or has_covariance != (variance is not None):
-            raise ValueError("Supply variance with exactly one of basis and spectrum, or omit all three for raw evaluation.")
+            raise ValueError("Supply variance with exactly one of basis and spectrum, or omit all three for raw "
+                             "evaluation.")
         self.T, self.dt, self.shape, self.dim = int(times), float(dt), tuple(shape), len(shape)
         if inject is not None and source == "right_out":
             raise ValueError("inject applies to sources added before the step.")
@@ -62,14 +66,12 @@ class Scheme:
         self.lag, self.silent_slice = int(source == "left"), silent_slice(source, self.T)
         self.initial_step = step if initial_step is None else initial_step
         self.variance = None if variance is None else torch.as_tensor(variance, dtype=torch.float64)
-        self.noise_scale = None if noise_scale is None else float(noise_scale)
-        self.derivative_mode = derivative_mode
         self.basis = None if basis is None else [torch.as_tensor(b, dtype=torch.float64) for b in basis]
         self.duplicate = bool(duplicate)
         self.periodic_shape = tuple(n - 1 for n in self.shape) if duplicate else self.shape
         self._spectrum = None if spectrum is None else torch.as_tensor(spectrum, dtype=torch.float64)
         self._space = tuple(range(-self.dim, 0))
-        self._kernels, self._stationary, self._linear_moments = {}, None, None
+        self._kernels, self._stationary, self._mode_cache = {}, None, None
 
     # ------------------------------------------------------------------ the operations of the features
     def advance(self, previous, source):
@@ -121,7 +123,7 @@ class Scheme:
     def _modes(self):
         """[m, *shape] functions whose sum of e (x) e is the spatial covariance. An axis with more basis functions
         than points is replaced by the at most ``points`` principal ones of the same covariance."""
-        if getattr(self, "_mode_cache", None) is None:
+        if self._mode_cache is None:
             modes = None
             for b in self.basis:
                 if len(b) > b.shape[1]:

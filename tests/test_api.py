@@ -1,4 +1,4 @@
-"""The typed tree API: names, errors, from_grid against hand-built graphs, and what type checkers accept."""
+"""The typed tree API: names, errors, from_grid, conditioning on fields, and what type checkers accept."""
 import json
 import re
 import shutil
@@ -11,27 +11,12 @@ import numpy as np
 import pytest
 import torch
 
-from renormalised_mfv import Dx, Field, I, from_grid, solver_of, u0, xi
-from renormalised_mfv.bphz import INT, XI, field, integral, product
-from renormalised_mfv.bphz import xi as noise_tree
-from renormalised_mfv.mfv import Features
+from renormalised_mfv import Dx, Dy, Features, Field, I, from_grid, solver_of, u0, xi
+from renormalised_mfv.bphz import Scheme, field, integral, product
+from renormalised_mfv.bphz import xi as noise_leaf
 
 psi = I(xi)
 TYPING = Path(__file__).parent / "typing"
-
-
-class HandGraph:
-    """The graph protocol written out by hand, as before the typed API."""
-
-    initial_field = "u0"
-
-    def __init__(self, trees, noise_degree, derivative_mode=0):
-        self.trees, self.output_names = trees, tuple(trees)
-        self.noise_degree, self.derivative_mode = noise_degree, derivative_mode
-
-    def to_trees(self, dim):
-        trees = {name: build(dim) for name, build in self.trees.items()}
-        return trees, {XI: self.noise_degree, INT: Fraction(2), "u0": Fraction(2)}
 
 
 def cumulative(features, batch, seed=0):
@@ -51,6 +36,14 @@ def cumulative(features, batch, seed=0):
 def test_names():
     assert [str(t) for t in (psi, psi**2, I(psi**2), xi * psi, Dx(psi), Dx(u0) * Dx(psi), I(Dx(psi)**2))] == [
         "I[xi]", "I[xi]^2", "I[I[xi]^2]", "xi * I[xi]", "Dx I[xi]", "Dx I[xi] * Dx u0", "I[(Dx I[xi])^2]"]
+
+
+def test_typed_trees_are_the_trees_of_bphz():
+    leaf = integral(noise_leaf())
+    assert psi.edges == leaf and (xi * psi).edges == product(noise_leaf(), leaf)
+    assert I(Dx(psi)**2).edges == integral(product(integral(noise_leaf(), (1,)), integral(noise_leaf(), (1,))))
+    assert (Dy(u0) * Field("v")).edges == product(field("u0", (0, 1)), field("v"))
+    assert Dx(Dy(psi)) == Dy(Dx(psi)) and psi**1 == psi
 
 
 def test_products_commute_and_flatten():
@@ -79,49 +72,67 @@ def test_invalid_trees_say_why(expression, message):
 
 
 # ---------------------------------------------------------------------------------------------------- from_grid
-def test_phi42_matches_the_hand_built_graph():
+def test_phi42():
     T, X = np.linspace(0, 0.5, 21), np.linspace(0, 1, 17)
-    typed = from_grid([psi, psi**2, I(psi**2)], T, X, X, noise="white", truncation=5, scale=1.0,
-                      solver="stabilised", substeps=3)
-    hand_trees = {
-        "I[xi]": lambda d: integral(noise_tree(d), (0,) * d),
-        "I[xi]^2": lambda d: product(*(integral(noise_tree(d), (0,) * d),) * 2),
-        "I[I[xi]^2]": lambda d: integral(product(*(integral(noise_tree(d), (0,) * d),) * 2), (0,) * d)}
-    hand = Features.from_grid(HandGraph(hand_trees, Fraction(-201, 100)), T, X, X, noise_truncation=5,
-                              noise_scale=1.0, method="stabilised", substeps=3)
-    W = cumulative(typed, 8)
-    for renormalized in (False, True):
-        assert torch.equal(typed.build(W, renormalized=renormalized), hand.build(W, renormalized=renormalized))
-    assert typed.names == ("I[xi]", "I[xi]^2", "I[I[xi]^2]")
-    assert typed.index(psi**2) == 1
-    assert sorted(typed.subtracted_expectations()) == ["I[xi]^2"]
-    sample = typed.build(cumulative(typed, 400, seed=1))[:, -1, ..., typed.index(psi**2)]
-    assert abs(float(sample.mean())) < 0.1 * float(typed.linear_variance_grid[-1].mean())
+    features = from_grid([psi, psi**2, I(psi**2)], T, X, X, noise="white", truncation=5, scale=1.0,
+                         solver="stabilised", substeps=3)
+    assert features.names == ("I[xi]", "I[xi]^2", "I[I[xi]^2]")
+    assert features.index(psi**2) == features.index("I[xi]^2") == 1
+    assert [features.noise_order(tree) for tree in features.names] == [1, 2, 2]
+    sample = features.build(cumulative(features, 400, seed=1))[:, -1, ..., features.index(psi**2)]
+    assert abs(float(sample.mean())) < 0.1 * float(features.linear_variance_grid[-1].mean())
+    assert sorted(features.subtracted_expectations()) == ["I[xi]^2"]
 
 
-def test_kpz_matches_the_hand_built_graph():
-    T, X = np.linspace(0, 0.2, 21), np.linspace(0, 2 * np.pi, 33)
-    trees = [psi, u0, I(psi), I(u0), I(Dx(psi)**2), I(Dx(psi) * Dx(u0)), I(Dx(u0)**2)]
-    d1 = (1,)
-    hand_trees = {
-        "I[xi]": lambda d: integral(noise_tree(d), (0,)),
-        "u0": lambda d: field("u0", (0,)),
-        "I[I[xi]]": lambda d: integral(integral(noise_tree(d), (0,)), (0,)),
-        "I[u0]": lambda d: integral(field("u0", (0,)), (0,)),
-        "I[(Dx I[xi])^2]": lambda d: integral(product(*(integral(noise_tree(d), d1),) * 2), (0,)),
-        "I[Dx I[xi] * Dx u0]": lambda d: integral(product(integral(noise_tree(d), d1), field("u0", d1)), (0,)),
-        "I[(Dx u0)^2]": lambda d: integral(product(field("u0", d1), field("u0", d1)), (0,))}
-    for solver, method in (({"solver": "nors"}, {"method": "nors"}),
-                           ({"solver": "stabilised", "substeps": 2}, {"method": "stabilised", "substeps": 2})):
-        typed = from_grid(trees, T, X, noise="kpz", truncation=16, scale=0.1, stencil="centred", kappa=0, **solver)
-        hand = Features.from_grid(HandGraph(hand_trees, Fraction(-3, 2), derivative_mode=2), T, X,
-                                  noise_truncation=16, noise_law="kpz", noise_scale=0.1, boundary="P",
-                                  ic_boundary="P", **method)
-        assert typed.names == tuple(hand_trees)
-        W, U0 = cumulative(typed, 4), torch.sin(torch.as_tensor(X))
-        for renormalized in (False, True):
-            assert torch.equal(typed.build(W, U0, renormalized=renormalized),
-                               hand.build(W, U0, renormalized=renormalized))
+def test_features_on_a_scheme_written_by_hand():
+    """Features without from_grid: a scheme of one's own and the degree of its noise."""
+    n = 6
+    scheme = Scheme(times=5, dt=0.1, shape=(n,), source="left", variance=[2.0] * 4 + [0.0],
+                    step=lambda u: u + 0.2 * (torch.roll(u, 1, -1) + torch.roll(u, -1, -1) - 2 * u),
+                    spectrum=torch.ones(n, dtype=torch.float64))
+    features = Features([psi, psi**2], scheme, noise_degree=Fraction(-5, 2))     # psi**2 has degree -1
+    rates = torch.randn((500, 5, n), generator=torch.Generator().manual_seed(0), dtype=torch.float64) * 2 ** 0.5
+    square = features.build(rates, diff=False)[..., 1]
+    variance = features.linear_variance_grid
+    assert float(variance[-1].min()) > 0
+    assert float(square.mean(0).abs().max()) < 0.2 * float(variance.max())
+    raw = features.build(rates, diff=False, renormalized=False)[..., 1]
+    assert torch.allclose(raw - square, variance.expand_as(raw))
+
+
+# ---------------------------------------------------------------------------------------------------- fields
+def _field_dependent():
+    T, X = np.linspace(0, 0.05, 6), np.linspace(0, 1, 7)
+    features = from_grid([xi * I(xi * u0), psi], T, X, X, noise="white", truncation=2, scale=1.0,
+                         taylor="ignore")
+    return features, cumulative(features, 3), torch.outer(torch.sin(torch.as_tensor(X)), torch.cos(torch.as_tensor(X)))
+
+
+def test_a_counterterm_that_depends_on_a_field_needs_condition_on():
+    features, W, U0 = _field_dependent()
+    assert features.build(W, U0, renormalized=False).shape == (3, 6, 7, 7, 2)
+    with pytest.raises(NotImplementedError, match="condition_on"):
+        features.build(W, U0)
+    first, second = features.condition_on(U0), features.condition_on(2 * U0)
+    assert not features.bphz.fields                     # the original is unchanged
+    assert torch.allclose(second.build(W)[..., 0], 2 * first.build(W)[..., 0], rtol=1e-12, atol=1e-12)
+    assert torch.equal(first.build(W, renormalized=False), features.build(W, U0, renormalized=False))
+    # the counterterm is -E[xi I[xi u0]], linear in u0
+    c1, c2 = (f.build(W, renormalized=False)[..., 0] - f.build(W)[..., 0] for f in (first, second))
+    assert float(c1.abs().max()) > 0 and torch.allclose(c2, 2 * c1, rtol=1e-12, atol=1e-12)
+
+
+def test_fixed_fields_cannot_be_replaced():
+    features, W, U0 = _field_dependent()
+    fixed = features.condition_on(U0)
+    with pytest.raises(ValueError, match="fixed by condition_on"):
+        fixed.build(W, U0)
+    with pytest.raises(ValueError, match="one path per field"):
+        features.condition_on(U0.expand(3, 7, 7))
+    with pytest.raises(ValueError, match="either as U0 or in fields"):
+        features.build(W, U0, fields={"u0": torch.zeros(6, 7, 7)})
+    with pytest.raises(ValueError, match="Unknown fields"):
+        features.build(W, U0, fields={"v": torch.zeros(6, 7, 7)})
 
 
 def test_raw_features_without_a_noise_law():

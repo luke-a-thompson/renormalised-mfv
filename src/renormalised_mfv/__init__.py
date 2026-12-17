@@ -7,7 +7,8 @@
                          solver="stabilised", substeps=5)
     mfv = features.build(W)                     # [B, T, X, Y, 3], renormalized
 
-Lower levels: renormalised_mfv.mfv (Features, schemes) and renormalised_mfv.bphz (trees, moments, BPHZ).
+Lower levels: renormalised_mfv.mfv (Features and the schemes of from_grid) and renormalised_mfv.bphz (trees as
+tuples, Scheme, exact moments and the BPHZ recursion).
 """
 from .grid import from_grid, solver_of
 from .mfv.features import Features

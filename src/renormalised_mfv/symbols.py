@@ -7,26 +7,36 @@
 carried by the heat flow, and ``Dx``, ``Dy``, ``Dz`` spatial derivatives. The types follow the grammar of the
 trees, so a type checker refuses what is not a tree (``xi * xi``, ``xi**2``, ``Dx(xi)``, ``Dx(psi**2)``) and the
 same expressions raise a TypeError that says why.
+
+Every typed tree wraps the same tree in the form of renormalised_mfv.bphz, ``tree.edges``; the types only say
+which operations make sense.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Tuple, TypeVar, Union, overload
+import copy
+from typing import TYPE_CHECKING, List, Sequence, Tuple, TypeVar, Union, overload
 
-from .bphz import field, integral, product
-from .bphz import xi as _noise_tree
+from .bphz import trees as _trees
 
-_AXES = "xyz"
 _SMOOTH = "I(...), u0, Dx(...) and their products"
 
 
 class Tree:
     """One MFV channel. Build trees from xi, u0, Field, I, Dx, Dy, Dz, * and **."""
 
-    __slots__ = ()
+    __slots__ = ("edges",)
+
+    def __init__(self, edges: tuple) -> None:
+        self.edges = edges
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Tree) and self.edges == other.edges
+
+    def __hash__(self) -> int:
+        return hash(self.edges)
 
     def __str__(self) -> str:
-        raise NotImplementedError
+        return _trees.name(self.edges)
 
     def __repr__(self) -> str:
         return str(self)
@@ -44,96 +54,76 @@ class _Smooth(Tree):
     @overload
     def __mul__(self, other: Smooth) -> Product: ...
     def __mul__(self, other: object) -> Product | NoisyProduct:
-        if isinstance(other, Noise):
-            return NoisyProduct(_factors(self))
-        if isinstance(other, NoisyProduct):
-            return NoisyProduct(_sorted(_factors(self) + other.factors))
+        if isinstance(other, (Noise, NoisyProduct)):
+            return NoisyProduct(_trees.product(self.edges, other.edges))
         if isinstance(other, _Smooth):
-            return Product(_sorted(_factors(self) + _factors(other)))
+            return Product(_trees.product(self.edges, other.edges))
         return NotImplemented
 
     def __pow__(self, power: int) -> Product:
         if type(power) is not int or power < 1:
             raise ValueError(f"A power of a tree must be a positive integer, not {power!r}.")
-        return Product(_sorted(_factors(self) * power))
+        return Product(_trees.product(*[self.edges] * power))
 
 
-@dataclass(frozen=True, repr=False)
-class Noise(Tree):
-    """The noise xi. It can be integrated, I(xi), or multiply smooth trees, xi * I(xi); nothing else."""
+class _Noisy(Tree):
+    """A tree with the noise at its root. A product holds at most one xi, so it multiplies only smooth trees."""
 
-    def __str__(self) -> str:
-        return "xi"
+    __slots__ = ()
 
     def __mul__(self, other: Smooth) -> NoisyProduct:
         if isinstance(other, _Smooth):
-            return NoisyProduct(_factors(other))
-        if isinstance(other, (Noise, NoisyProduct)):
-            raise TypeError(f"xi * {other} is not a tree: a product holds at most one xi. "
+            return NoisyProduct(_trees.product(self.edges, other.edges))
+        if isinstance(other, _Noisy):
+            left = str(self) if isinstance(self, Noise) else f"({self})"
+            raise TypeError(f"{left} * {other} is not a tree: a product holds at most one xi. "
                             f"The noise multiplies only {_SMOOTH}.")
         return NotImplemented
 
     if not TYPE_CHECKING:                       # invisible to type checkers, which report xi**n as unsupported
         def __pow__(self, power):
-            raise TypeError(f"xi**{power} is not a tree: a product holds at most one xi. Use I(xi)**{power}.")
+            hint = f" Use I(xi)**{power}." if isinstance(self, Noise) else ""
+            left = str(self) if isinstance(self, Noise) else f"({self})"
+            raise TypeError(f"{left}**{power} is not a tree: a product holds at most one xi.{hint}")
 
 
-@dataclass(frozen=True, repr=False)
+class Noise(_Noisy):
+    """The noise xi. It can be integrated, I(xi), or multiply smooth trees, xi * I(xi); nothing else."""
+
+    __slots__ = ()
+
+    def __init__(self) -> None:
+        super().__init__(_trees.xi())
+
+
+class NoisyProduct(_Noisy):
+    """xi times smooth trees (multiplicative noise). It can be integrated or multiplied by smooth trees."""
+
+    __slots__ = ()
+
+
 class Convolved(_Smooth):
-    """I(source), the heat integral of ``source``, differentiated ``d[axis]`` times along each axis."""
+    """I(source), the heat integral of a tree, possibly differentiated."""
 
-    source: Tree
-    d: Tuple[int, ...] = ()
-
-    def __str__(self) -> str:
-        return _derivative_prefix(self.d) + f"I[{self.source}]"
+    __slots__ = ()
 
 
-@dataclass(frozen=True, repr=False)
 class Field(_Smooth):
-    """A deterministic field, supplied to ``build(fields={name: path})``. ``u0`` is the built-in one: the
-    initial condition carried by the heat flow of the scheme."""
+    """A deterministic field, supplied to ``build(fields={name: path})``, possibly differentiated. ``u0`` is the
+    built-in one: the initial condition carried by the heat flow of the scheme."""
 
-    name: str
-    d: Tuple[int, ...] = ()
+    __slots__ = ()
 
-    def __post_init__(self) -> None:
-        if not isinstance(self.name, str) or not self.name or self.name in ("xi", "I"):
-            raise ValueError(f"A field needs a name other than 'xi' and 'I', not {self.name!r}.")
-
-    def __str__(self) -> str:
-        return _derivative_prefix(self.d) + self.name
+    def __init__(self, name: str, d: Tuple[int, ...] = ()) -> None:
+        if not isinstance(name, str) or not name or name in (_trees.XI, _trees.INT):
+            raise ValueError(f"A field needs a name other than 'xi' and 'I', not {name!r}.")
+        super().__init__(_trees.field(name, d))
 
 
-@dataclass(frozen=True, repr=False)
 class Product(_Smooth):
     """A product of smooth trees, as made by * and **."""
 
-    factors: Tuple[Smooth, ...]
-
-    def __str__(self) -> str:
-        return _product_name(self.factors)
-
-
-@dataclass(frozen=True, repr=False)
-class NoisyProduct(Tree):
-    """xi times smooth trees (multiplicative noise). It can be integrated or multiplied by smooth trees."""
-
-    factors: Tuple[Smooth, ...]
-
-    def __str__(self) -> str:
-        return f"xi * {_product_name(self.factors)}"
-
-    def __mul__(self, other: Smooth) -> NoisyProduct:
-        if isinstance(other, _Smooth):
-            return NoisyProduct(_sorted(self.factors + _factors(other)))
-        if isinstance(other, (Noise, NoisyProduct)):
-            raise TypeError(f"({self}) * {other} is not a tree: a product holds at most one xi.")
-        return NotImplemented
-
-    if not TYPE_CHECKING:
-        def __pow__(self, power):
-            raise TypeError(f"({self})**{power} is not a tree: a product holds at most one xi.")
+    __slots__ = ()
 
 
 Smooth = Union[Convolved, Field, Product]
@@ -147,13 +137,13 @@ def I(source: Tree) -> Convolved:  # noqa: E743  (the name of the heat integral 
     """The solution of the heat equation with source ``source`` and zero initial condition."""
     if not isinstance(source, Tree):
         raise TypeError(f"I takes a tree built from xi, u0, I, Dx, ..., not {type(source).__name__}.")
-    return Convolved(source)
+    return Convolved(_trees.integral(source.edges))
 
 
 def D(tree: Differentiable, axis: int) -> Differentiable:
     """The derivative along spatial axis ``axis`` (0, 1, 2) of I(...) or of a field."""
     if not isinstance(tree, (Convolved, Field)):
-        name = f"D{_AXES[axis]}" if axis in (0, 1, 2) else f"D(..., {axis})"
+        name = f"D{'xyz'[axis]}" if axis in (0, 1, 2) else f"D(..., {axis})"
         if isinstance(tree, Noise):
             hint = f"the noise. Use {name}(I(xi))."
         elif isinstance(tree, (Product, NoisyProduct)):
@@ -163,9 +153,12 @@ def D(tree: Differentiable, axis: int) -> Differentiable:
         raise TypeError(f"{name}({tree}): only I(...) and fields can be differentiated, not {hint}")
     if type(axis) is not int or axis < 0:
         raise ValueError(f"The axis must be a non-negative integer, not {axis!r}.")
-    d = list(tree.d) + [0] * (axis + 1 - len(tree.d))
-    d[axis] += 1
-    return replace(tree, d=tuple(d))
+    (kind, d, child), = tree.edges
+    orders = list(d) + [0] * (axis + 1 - len(d))
+    orders[axis] += 1
+    derived = copy.copy(tree)
+    derived.edges = (_trees.Edge(kind, tuple(orders), child),)
+    return derived
 
 
 def Dx(tree: Differentiable) -> Differentiable:
@@ -183,82 +176,20 @@ def Dz(tree: Differentiable) -> Differentiable:
     return D(tree, 2)
 
 
-# ---------------------------------------------------------------------------------------------------- internals
-def _factors(tree: _Smooth) -> Tuple[Smooth, ...]:
-    return tree.factors if isinstance(tree, Product) else (tree,)  # type: ignore[return-value]
-
-
-def _sorted(factors: Tuple[Smooth, ...]) -> Tuple[Smooth, ...]:
-    return tuple(sorted(factors, key=str))
-
-
-def _derivative_prefix(d: Tuple[int, ...]) -> str:
-    parts = []
-    for axis, order in enumerate(d):
-        if order:
-            name = f"D{_AXES[axis]}" if axis < len(_AXES) else f"D{axis}"
-            parts.append(name if order == 1 else f"{name}^{order}")
-    return "".join(part + " " for part in parts)
-
-
-def _product_name(factors: Tuple[Smooth, ...]) -> str:
-    names = [str(factor) for factor in factors]
-    parts = []
-    for name in sorted(set(names), key=names.index):
-        power = names.count(name)
-        parts.append(name if power == 1 else f"({name})^{power}" if " " in name else f"{name}^{power}")
-    return " * ".join(parts)
-
-
-def _index(tree: Union[Convolved, Field], dim: int) -> Tuple[int, ...]:
-    if any(tree.d[dim:]):
-        axis = max(i for i, order in enumerate(tree.d) if order)
-        raise ValueError(f"{tree} differentiates along axis {_AXES[axis] if axis < 3 else axis}, "
-                         f"but the grid has {dim} spatial {'axis' if dim == 1 else 'axes'}.")
-    return tuple(tree.d[:dim]) + (0,) * (dim - len(tree.d[:dim]))
-
-
-def compile_tree(tree: Tree, dim: int) -> tuple:
-    """The tree as the nested tuples of renormalised_mfv.bphz, on a grid with ``dim`` spatial axes."""
-    if isinstance(tree, Noise):
-        return _noise_tree(dim)
-    if isinstance(tree, Convolved):
-        return integral(compile_tree(tree.source, dim), _index(tree, dim))
-    if isinstance(tree, Field):
-        return field(tree.name, _index(tree, dim))
-    if isinstance(tree, Product):
-        return product(*(compile_tree(factor, dim) for factor in tree.factors))
-    if isinstance(tree, NoisyProduct):
-        return product(_noise_tree(dim), *(compile_tree(factor, dim) for factor in tree.factors))
-    raise TypeError(f"Not a tree: {tree!r}.")
-
-
-def fields_of(tree: Tree) -> set:
-    """Names of the fields in ``tree``."""
-    if isinstance(tree, Field):
-        return {tree.name}
-    if isinstance(tree, Convolved):
-        return fields_of(tree.source)
-    if isinstance(tree, (Product, NoisyProduct)):
-        return set().union(*(fields_of(factor) for factor in tree.factors))
-    return set()
-
-
-def subtrees(tree: Tree) -> list:
-    """``tree`` and every tree inside it."""
-    inner: list = []
-    if isinstance(tree, Convolved):
-        inner = subtrees(tree.source)
-    elif isinstance(tree, (Product, NoisyProduct)):
-        inner = [sub for factor in tree.factors for sub in subtrees(factor)]
-    return [tree] + inner
-
-
-def has_derivative(tree: Tree) -> bool:
-    if isinstance(tree, (Convolved, Field)) and any(tree.d):
-        return True
-    if isinstance(tree, Convolved):
-        return has_derivative(tree.source)
-    if isinstance(tree, (Product, NoisyProduct)):
-        return any(has_derivative(factor) for factor in tree.factors)
-    return False
+def check_trees(trees: Sequence[Tree], dim: int) -> List[Tree]:
+    """``trees`` as a list, after checking that they are distinct trees that fit a grid with ``dim`` spatial axes."""
+    trees = list(trees)
+    if not trees:
+        raise ValueError("Give at least one tree.")
+    seen: dict = {}
+    for i, tree in enumerate(trees):
+        if not isinstance(tree, Tree):
+            raise TypeError(f"trees[{i}] is a {type(tree).__name__}, not a tree built from xi, u0, I, Dx, ...")
+        if tree in seen:
+            raise ValueError(f"trees[{seen[tree]}] and trees[{i}] are the same tree, {tree}.")
+        seen[tree] = i
+        axis = max(len(edge.d) for edge in _trees.walk(tree.edges)) - 1
+        if axis >= dim:
+            raise ValueError(f"{tree} differentiates along axis {'xyz'[axis] if axis < 3 else axis}, "
+                             f"but the grid has {dim} spatial {'axis' if dim == 1 else 'axes'}.")
+    return trees

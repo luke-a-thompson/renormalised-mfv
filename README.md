@@ -140,8 +140,15 @@ with channels in the order of the trees.
 | `build_batches(W, U0=None, *, batch_size=100, device="cpu", output_dtype=None, ...)` | Many samples, no gradients: chunks on `device`, result on CPU. |
 | `build_from_increments(increments, U0=None, *, batch, save_every=1, device="cpu", arms=("raw", "renormalized"))` | Streams T − 1 increments `[batch, *space]` for long paths; keeps every `save_every`-th frame. Returns `({arm: values}, W)`. |
 
-When a counterterm involves `u0` or another field, it is computed for the fields of the first renormalized
-`build`: use one `features` per initial condition.
+Most counterterms are numbers that do not involve the fields. When one does (the expectation of a tree with `u0`
+or another field inside it), the renormalized `build` says so, and the fields have to be fixed first:
+
+```python
+fixed = features.condition_on(U0)               # or condition_on(fields={"v": path})
+fixed.build(W)                                  # uses U0; `features` itself is unchanged
+```
+
+`condition_on` returns new features for that initial condition, so use one per initial condition.
 
 ## Diagnostics
 
@@ -151,18 +158,28 @@ When a counterterm involves `u0` or another field, it is computed for the fields
 | `features.scheme` | The discrete scheme: `T`, `dt`, `shape`, `basis`, `variance`, ... |
 | `features.linear_variance_grid` | `[T, *space]` variance of Ψ = I[ξ] (the Wick constant). |
 | `features.linear_variance` | `[T]`, the same for schemes invariant under translation. |
+| `features.noise_order(tree)` | The number of noises in a channel. |
 | `features.subtracted_expectations()` | `{tree name: array [T, *space]}` the expectation subtracted at each divergent tree met so far. |
 | `features.contraction_constants()` | `{r: [T]}` spatially summed contractions with r ≥ 2 lines. |
 
 ## Lower level
 
-`renormalised_mfv.mfv.Features.from_grid(graph, T, X, ...)` and `Features(graph, scheme)` take a graph object
-instead of trees: anything with `output_names` and `to_trees(dim)`, such as the NORS graphs of
-FNO-is-already-clean. `renormalised_mfv.bphz` holds the trees as tuples, `Scheme` (a linear scheme with a Gaussian
-noise law, for custom discretizations) and the BPHZ recursion; `renormalised_mfv.mfv.schemes` the schemes used by
-`from_grid`.
+`from_grid` makes a scheme and hands it to `Features`. For a discretization of your own, do the same by hand:
 
-In FNO-is-already-clean, `model/mfv` and `model/bphz` are aliases of this package.
+```python
+from fractions import Fraction
+from renormalised_mfv import Features
+from renormalised_mfv.bphz import Scheme
+
+scheme = Scheme(times=..., dt=..., shape=..., step=..., source="left", variance=..., spectrum=...)
+features = Features(trees, scheme, noise_degree=Fraction(-3, 2), scale=1.0)
+```
+
+| Module | Holds |
+|---|---|
+| `renormalised_mfv.bphz` | Trees as nested tuples (`tree.edges` of a typed tree), `Scheme` (a linear scheme with a Gaussian noise law), the exact moments and the BPHZ recursion. |
+| `renormalised_mfv.mfv.schemes` | `scheme_1d`, `scheme_2d` and `scheme_lattice`, the schemes of `from_grid` for both solvers. |
+| `renormalised_mfv.mfv.features` | `Features`. |
 
 ## Tests
 
@@ -170,4 +187,6 @@ In FNO-is-already-clean, `model/mfv` and `model/bphz` are aliases of this packag
 uv run pytest
 ```
 
+`tests/test_pinned.py` compares `from_grid` end to end with stored values, for both solvers in every dimension;
+after an intended numerical change, `uv run python tests/test_pinned.py` stores them again.
 `tests/test_api.py` also runs mypy and pyright on `tests/typing/valid.py` and `tests/typing/invalid.py`.

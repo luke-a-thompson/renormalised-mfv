@@ -10,15 +10,16 @@ from __future__ import annotations
 
 from fractions import Fraction
 from os import PathLike
-from typing import Dict, Literal, Optional, Sequence, Tuple, TypedDict, Union, overload
+from typing import Literal, Optional, Sequence, Tuple, TypedDict, Union, overload
 
 import numpy as np
 import torch
 
-from .bphz import INT, XI
+from .bphz import has_derivative
 from .mfv.features import Features
+from .mfv.schemes import scheme_1d, scheme_2d, scheme_lattice
 from .mfv.solver import read_solver
-from .symbols import Tree, compile_tree, fields_of, has_derivative, subtrees
+from .symbols import Tree, check_trees
 
 AxisLike = Union[Sequence[float], np.ndarray, torch.Tensor]
 Degree = Union[int, str, Fraction]
@@ -28,9 +29,9 @@ Boundary = Literal["periodic", "dirichlet", "neumann"]
 Stencil = Literal["backward", "centred"]
 Taylor = Literal["raise", "ignore"]
 
-_BOUNDARY = {"periodic": "P", "dirichlet": "D", "neumann": "N"}
 _LAWS = ("white", "kpz", "lattice", None)
 _SOLVERS = ("nors", "stabilised", "hopf-cole")
+_BOUNDARIES = ("periodic", "dirichlet", "neumann")
 
 
 class SolverSpec(TypedDict):
@@ -107,36 +108,21 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Opt
     taylor        "raise" refuses counterterms that would need derivative counterterms; "ignore" keeps the leading one.
     dtype         float64, or float32 without a noise law (cast with build_batches(output_dtype=...) otherwise).
     """
-    trees = list(trees)
     dim = len(axes)
+    trees = check_trees(trees, dim)
     _check(trees, dim, noise, truncation, domain, solver, substeps, boundary, ic_boundary, stencil)
-    graph = _Graph(trees, Fraction(-(dim + 2), 2) - Fraction(str(kappa)), stencil)
-    options = dict(
-        noise_truncation=truncation, noise_law=noise, noise_domain_lengths=domain, noise_scale=scale, eps=eps,
-        input_scaled=scaled_input, taylor=taylor, dtype=dtype,
-        method="nors" if solver == "nors" else "stabilised", substeps=substeps, hopf_cole=solver == "hopf-cole")
-    if dim == 1:
-        options.update(boundary=_BOUNDARY[boundary], ic_boundary=_BOUNDARY[ic_boundary or boundary])
-    return Features.from_grid(graph, T, *axes, **options)
-
-
-class _Graph:
-    """The graph protocol of Features for a list of typed trees."""
-
-    initial_field = "u0"
-
-    def __init__(self, trees: Sequence[Tree], noise_degree: Fraction, stencil: Optional[Stencil]):
-        self._trees = {str(tree): tree for tree in trees}
-        self.output_names = tuple(self._trees)
-        self.noise_degree = noise_degree
-        self.derivative_mode = {None: 0, "backward": 1, "centred": 2}[stencil]
-
-    def to_trees(self, dim: int):
-        # every subtree under its name, so that counterterms of inner trees are labelled too
-        trees = {str(sub): compile_tree(sub, dim) for tree in self._trees.values() for sub in subtrees(tree)}
-        degrees = {XI: self.noise_degree, INT: Fraction(2)}
-        degrees.update((name, Fraction(2)) for tree in self._trees.values() for name in fields_of(tree))
-        return trees, degrees
+    if noise == "lattice":
+        scheme = scheme_lattice(T, axes, scale=scale, substeps=substeps or 1, eps=eps)
+    else:
+        law = dict(noise=noise, truncation=truncation, domain=domain, scale=scale, solver=solver, substeps=substeps,
+                   stencil=stencil, eps=eps, dtype=dtype)
+        if dim == 1:
+            scheme = scheme_1d(T, *axes, boundary=boundary, ic_boundary=ic_boundary, **law)
+        else:
+            scheme = scheme_2d(T, *axes, **law)
+    return Features(trees, scheme, noise_degree=Fraction(-(dim + 2), 2) - Fraction(str(kappa)),
+                    scale=1.0 if scaled_input else scale, taylor=taylor, product_rule=solver == "hopf-cole", eps=eps,
+                    dtype=dtype)
 
 
 def _one_of(name: str, value: object, allowed: Sequence[object]) -> None:
@@ -145,22 +131,12 @@ def _one_of(name: str, value: object, allowed: Sequence[object]) -> None:
 
 
 def _check(trees, dim, noise, truncation, domain, solver, substeps, boundary, ic_boundary, stencil) -> None:
-    if not trees:
-        raise ValueError("Give at least one tree.")
-    seen: Dict[str, int] = {}
-    for i, tree in enumerate(trees):
-        if not isinstance(tree, Tree):
-            raise TypeError(f"trees[{i}] is a {type(tree).__name__}, not a tree built from xi, u0, I, Dx, ...")
-        if str(tree) in seen:
-            raise ValueError(f"trees[{seen[str(tree)]}] and trees[{i}] are the same tree, {tree}.")
-        seen[str(tree)] = i
-        compile_tree(tree, dim)                         # derivative axes against the grid
     if dim == 0:
         raise TypeError("Give the time axis T and at least one spatial axis.")
     _one_of("noise", noise, _LAWS)
     _one_of("solver", solver, _SOLVERS)
-    _one_of("boundary", boundary, tuple(_BOUNDARY))
-    _one_of("ic_boundary", ic_boundary, (None,) + tuple(_BOUNDARY))
+    _one_of("boundary", boundary, _BOUNDARIES)
+    _one_of("ic_boundary", ic_boundary, (None,) + _BOUNDARIES)
     _one_of("stencil", stencil, (None, "backward", "centred"))
 
     if noise == "kpz" and dim != 1:
@@ -194,5 +170,5 @@ def _check(trees, dim, noise, truncation, domain, solver, substeps, boundary, ic
     if noise == "lattice":
         if boundary != "periodic" or ic_boundary not in (None, "periodic"):
             raise ValueError("noise='lattice' needs a periodic grid.")
-        if any(has_derivative(tree) for tree in trees):
+        if any(has_derivative(tree.edges) for tree in trees):
             raise ValueError("Lattice grids have no derivative stencil: remove Dx, Dy and Dz from the trees.")

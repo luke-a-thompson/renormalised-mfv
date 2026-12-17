@@ -1,8 +1,7 @@
-"""Exact Gaussian expectations of weighted trees.
+"""Exact Gaussian expectations of weighted trees (trees.py).
 
-A weighted tree is Node(weights, edges): ``weights`` is a tuple of trees rho whose counterterms c[rho] multiply
-the node, and ``edges`` is a tuple of Edge(kind, d, child) with child again a weighted tree. Its value is the plain
-(unrenormalized) evaluation with those multipliers. Two evaluators of E[value]:
+The value of a weighted tree is its plain (unrenormalized) evaluation, every node multiplied by the counterterms
+c[rho] of its weights. Two evaluators of E[value]:
 
 fourier_expectation  for a stationary scheme: Wick's theorem turns the expectation into a sum of diagrams whose
     vertices are the nodes and whose edges are heat kernels and noise covariances. Linear factors at one
@@ -17,19 +16,10 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from typing import NamedTuple
 
 import torch
 
-from .trees import INT, XI
-
-
-class Node(NamedTuple):
-    weights: tuple = ()
-    edges: tuple = ()
-
-    def __repr__(self):
-        return repr(tuple(self))
+from .trees import INT, XI, Node, noises
 
 
 def matchings(items):
@@ -40,10 +30,6 @@ def matchings(items):
     for i in range(1, len(items)):
         for rest in matchings(items[1:i] + items[i + 1:]):
             yield ((items[0], items[i]),) + rest
-
-
-def wnoises(node):
-    return sum(1 if kind == XI else wnoises(child) for kind, _, child in node.edges)
 
 
 def plain(node):
@@ -61,6 +47,8 @@ class LinearMoments:
     """
 
     def __init__(self, scheme):
+        if not scheme.stationary:
+            raise ValueError("Fourier covariances require translation invariance.")
         self.space = tuple(range(-scheme.dim, 0))
         self.offset = scheme.lag
         delta = torch.zeros(scheme.periodic_shape, dtype=torch.float64)
@@ -105,15 +93,7 @@ class LinearMoments:
         return table
 
 
-def linear_moments(scheme):
-    if not scheme.stationary:
-        raise ValueError("Fourier covariances require translation invariance.")
-    if scheme._linear_moments is None:
-        scheme._linear_moments = LinearMoments(scheme)
-    return scheme._linear_moments
-
-
-def _local_moment(scheme, node, c):
+def _local_moment(moments, node, c):
     """Contract Gaussian factors at one vertex, or two linked by one kernel.
 
     Recognize the diagram by its edges, independently of spatial dimension, tree
@@ -134,7 +114,6 @@ def _local_moment(scheme, node, c):
                 return None
         counts.append(count)
 
-    moments = linear_moments(scheme)
     weights = []
     for vertex in vertices:
         weight = torch.ones_like(moments.variance)
@@ -161,31 +140,30 @@ def _local_moment(scheme, node, c):
     return total
 
 
-def fourier_expectation(scheme, node, c):
-    """E[value of the weighted tree] as a function of time, [T]; ``c`` maps rho to its counterterm [T]."""
-    result = _local_moment(scheme, node, c)
+def _diagram(scheme, node, c, weight, kernels, leaves):
+    """Append the vertices, kernel edges and noise leaves of a weighted tree; returns the vertex of its root."""
+    vertex = len(weight)
+    w = torch.ones(scheme.T, dtype=torch.float64)
+    for rho in node.weights:
+        w = w * c[rho]
+    weight.append(w)
+    for kind, d, child in node.edges:
+        if kind == XI:
+            assert not any(d), "differentiated noise: use mode_expectation"
+            leaves.append(vertex)
+        else:
+            kernels.append((vertex, _diagram(scheme, child, c, weight, kernels, leaves), scheme.kernel_hat(d)))
+    return vertex
+
+
+def fourier_expectation(scheme, moments, node, c):
+    """E[value of the weighted tree] as a function of time, [T]; ``moments`` is LinearMoments(scheme) and ``c``
+    maps rho to its counterterm [T]."""
+    result = _local_moment(moments, node, c)
     if result is not None:
         return result
     weight, kernels, leaves = [], [], []
-
-    def walk(node):
-        vertex = len(weight)
-        w = torch.ones(scheme.T, dtype=torch.float64)
-        for rho in node.weights:
-            w = w * c[rho]
-        weight.append(w)
-        for kind, d, child in node.edges:
-            if kind == XI:
-                assert not any(d), "differentiated noise: use mode_expectation"
-                leaves.append(vertex)
-            else:
-                kernels.append((vertex, walk(child), scheme.kernel_hat(d)))
-        return vertex
-
-    try:
-        walk(node)
-    finally:
-        walk = None  # Release the recursive closure's references to the scheme and kernels.
+    _diagram(scheme, node, c, weight, kernels, leaves)
     if len(leaves) % 2:
         return torch.zeros(scheme.T, dtype=torch.float64)
     covariance = scheme.covariance_hat()
@@ -234,34 +212,24 @@ def _reduce(scheme, weight, edges):
 def evaluate(scheme, node, xi, c, fields, memo=None):
     """Plain value of a weighted tree on the noise input xi [B, T, *shape] (None if the tree has no noise)."""
     memo = {} if memo is None else memo
-
-    def edge_value(edge):
+    value = 1.0
+    for rho in node.weights:
+        value = value * c[rho]
+    for edge in node.edges:
         if edge not in memo:
             kind, d, child = edge
             if kind == XI:
-                memo[edge] = scheme.derive(xi, d)
+                source = xi
             elif kind == INT:
-                inner = node_value(child)
+                inner = evaluate(scheme, child, xi, c, fields, memo)
                 if not torch.is_tensor(inner) or inner.dim() < 2 + scheme.dim:
                     inner = inner * torch.ones((1, scheme.T) + scheme.shape, dtype=torch.float64)
-                memo[edge] = scheme.derive(scheme.integrate(inner), d)
+                source = scheme.integrate(inner)
             else:
-                memo[edge] = scheme.derive(fields[kind], d)
-        return memo[edge]
-
-    def node_value(node):
-        value = 1.0
-        for rho in node.weights:
-            value = value * c[rho]
-        for edge in node.edges:
-            value = value * edge_value(edge)
-        return value
-
-    try:
-        return node_value(node)
-    finally:
-        # Break the recursive closure so the mode batch is released immediately.
-        edge_value = node_value = None
+                source = fields[kind]
+            memo[edge] = scheme.derive(source, d)
+        value = value * memo[edge]
+    return value
 
 
 def _shift_invariant(edge):
@@ -278,7 +246,7 @@ def mode_expectation(scheme, node, c, fields):
     for rho in node.weights:
         value = value * c[rho]
     for edge in node.edges:
-        count = wnoises(Node(edges=(edge,)))
+        count = noises((edge,))
         if count == 0:
             value = value * evaluate(scheme, Node(edges=(edge,)), None, c, fields)[0]
         elif count == 1:

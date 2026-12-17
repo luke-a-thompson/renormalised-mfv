@@ -16,13 +16,8 @@ from collections import Counter
 
 import torch
 
-from .moments import Node, fourier_expectation, mode_expectation, plain
-from .trees import INT, XI, Edge, cuts, degree, noises
-
-
-def _field_names(node):
-    return {edge.kind for edge in node.edges if edge.is_field}.union(
-        *(_field_names(edge.child) for edge in node.edges if edge.kind == INT))
+from .moments import LinearMoments, fourier_expectation, mode_expectation, plain
+from .trees import INT, XI, Edge, Node, cuts, degree, field_names, name, noises
 
 
 def _weights(node):
@@ -43,6 +38,23 @@ class BPHZ:
         self.scheme, self.degrees, self.fields, self.taylor = scheme, dict(degrees), dict(fields or {}), taylor
         self.counterterms = {}                       # rho -> tensor [T, 1.. or *shape], or None if it vanishes
         self.conditioned = False                     # whether some counterterm used the fields
+        self._linear_moments = None
+
+    @property
+    def linear_moments(self):
+        """The covariances of I[xi] on a stationary scheme (moments.LinearMoments)."""
+        if self._linear_moments is None:
+            self._linear_moments = LinearMoments(self.scheme)
+        return self._linear_moments
+
+    def linear_variance(self):
+        """Var(I[xi]), broadcastable to [T, *shape]."""
+        scheme = self.scheme
+        if scheme.stationary:
+            return self.linear_moments.variance.reshape((scheme.T,) + (1,) * scheme.dim)
+        psi = Edge(INT, (), (Edge(XI),))
+        counterterm = self.counterterm((psi, psi))
+        return torch.zeros((), dtype=torch.float64) if counterterm is None else -counterterm
 
     def divergent(self, tree):
         return len(tree) >= 2 and noises(tree) >= 1 and degree(tree, self.degrees) < 0
@@ -54,7 +66,7 @@ class BPHZ:
                 continue
             if inner and self.taylor == "raise" and degree(rho, self.degrees) < -1:
                 raise NotImplementedError(
-                    f"The divergent tree {rho} has degree {degree(rho, self.degrees)} < -1 and is cut out below "
+                    f"The divergent tree {name(rho)} has degree {degree(rho, self.degrees)} < -1 and is cut out below "
                     "its root: BPHZ adds derivative counterterms there, which are not implemented.")
             yield rho, theta, m
 
@@ -83,21 +95,22 @@ class BPHZ:
                 self.counterterms[rho] = result
         return self.counterterms[rho]
 
-    def _field(self, name):
-        if name not in self.fields:
+    def _field(self, kind):
+        if kind not in self.fields:
             raise NotImplementedError(
-                f"A counterterm depends on the field {name}: give BPHZ the fixed path fields={{{name!r}: ...}} "
-                "that the expectations are conditioned on.")
+                f"A counterterm depends on the field {kind}: the expectations are conditioned on its fixed path. "
+                f"Give it to BPHZ as fields={{{kind!r}: ...}}, or use Features.condition_on.")
         self.conditioned = True
-        return self.fields[name]
+        return self.fields[kind]
 
     def _expectation(self, node):
         scheme = self.scheme
         c = {rho: self.counterterms[rho] for rho in _weights(node)}
         if scheme.stationary and plain(node) and all(v.numel() == scheme.T for v in c.values()):
             c = {rho: value.reshape(scheme.T) for rho, value in c.items()}
-            return fourier_expectation(scheme, node, c).reshape((scheme.T,) + (1,) * scheme.dim)
-        fields = {name: self._field(name) for name in _field_names(node)}
+            moment = fourier_expectation(scheme, self.linear_moments, node, c)
+            return moment.reshape((scheme.T,) + (1,) * scheme.dim)
+        fields = {kind: self._field(kind) for kind in field_names(node)}
         return torch.as_tensor(mode_expectation(scheme, node, c, fields), dtype=torch.float64)
 
     def _expand(self, tree, skip_full=False):
@@ -133,86 +146,81 @@ class BPHZ:
 
     def evaluate(self, trees, xi, fields=None, *, renormalized=True):
         """Evaluate all outputs on rates xi [B,T,*shape]."""
-        plan = self.plan(trees, renormalized=renormalized, device=xi.device)
-        return plan.evaluate(xi, fields or {})
+        return self.plan(trees, renormalized=renormalized, device=xi.device).evaluate(xi, fields or {})
 
 
 class EvaluationPlan:
     """Products in dependency order. A cut adds its coefficient times a product.
 
-    An integration is shared by all consumers of its input tree, including
-    different derivatives. In streaming mode its state is the undifferentiated
-    integral. Lagged (left) sources advance after the frame, right sources on first use.
+    An integration is shared by all consumers of its input tree, including different derivatives.
+    ``evaluate`` takes whole paths. ``evaluate_frame`` takes one time slice after another and keeps, per stream,
+    the undifferentiated integrals as its state: lagged (left) sources advance after the frame, right sources on
+    first use.
     """
 
     def __init__(self, bphz, outputs, renormalized, device):
         self.scheme, self.outputs = bphz.scheme, outputs
-        self.terms = {}
+        self.terms = {}                              # tree -> [(coefficient or None, ((edge, power), ...)), ...]
+        for tree in outputs:
+            self._add(bphz, tree, renormalized, device)
 
-        def visit(tree):
-            if tree in self.terms:
-                return
-            terms = []
-            if renormalized:
-                for rho, theta, m in bphz._subtractions(tree):
-                    terms.append(((m * bphz.counterterms[rho]).to(device), theta))
-            for edges in (tree, *(factors for _, factors in terms)):
-                for kind, _, child in edges:
-                    if kind == INT:
-                        visit(child)
-            self.terms[tree] = [(None, tuple(Counter(tree).items()))] + [
-                (c, tuple(Counter(factors).items())) for c, factors in terms]
-
-        try:
-            for tree in outputs:
-                visit(tree)
-        finally:
-            visit = None  # Break the recursive closure's reference to this plan.
-
-    def evaluate(self, xi, fields, *, n=None, state=None):
-        """Evaluate a whole path, or frame n with a mutable per-stream state."""
-        scheme = self.scheme
-        one = torch.ones_like(xi[:1])
-        hats, integrals, edges = {}, {}, {}
-
-        def integral(child):
-            if n is None:
-                return scheme.integrate(hats[child])
-            if child not in state:
-                return torch.zeros_like(hats[child])
-            if scheme.lag:
-                return state[child]
-            return scheme.advance(state[child], hats[child])
-
-        def edge_value(edge):
-            if edge not in edges:
-                kind, d, child = edge
+    def _add(self, bphz, tree, renormalized, device):
+        if tree in self.terms:
+            return
+        terms = [(None, tree)]
+        if renormalized:
+            terms += [((m * bphz.counterterms[rho]).to(device), theta) for rho, theta, m in bphz._subtractions(tree)]
+        for _, factors in terms:
+            for kind, _, child in factors:
                 if kind == INT:
-                    if child not in integrals:
-                        integrals[child] = integral(child)
-                    source = integrals[child]
-                else:
-                    source = xi if kind == XI else fields[kind]
-                edges[edge] = scheme.derive(source, d)
-            return edges[edge]
+                    self._add(bphz, child, renormalized, device)
+        self.terms[tree] = [(coefficient, tuple(Counter(factors).items())) for coefficient, factors in terms]
 
-        for tree, terms in self.terms.items():
-            value = None
-            for coefficient, factors in terms:
-                product = None
-                for edge, power in factors:
-                    factor = edge_value(edge)
-                    if power != 1:
-                        factor = factor.pow(power)
-                    product = factor if product is None else product * factor
-                if product is None:
-                    product = one
-                if coefficient is None:
-                    value = product
-                else:
-                    value = value + (coefficient if n is None else coefficient[n]) * product
-            hats[tree] = value
-        if n is not None and n + 1 < scheme.T:
+    def evaluate(self, xi, fields):
+        """The outputs on rates xi [B, T, *shape] and field paths [B or 1, T, *shape]."""
+        hats, _ = self._hats(xi, fields, lambda child, source: self.scheme.integrate(source))
+        return [hats[tree] for tree in self.outputs]
+
+    def evaluate_frame(self, n, xi, fields, state):
+        """The outputs at time slice n, on rates and fields [B, *shape]; ``state`` is a dict kept by the caller,
+        empty before slice 0."""
+        scheme = self.scheme
+
+        def integral(child, source):
+            if child not in state:
+                return torch.zeros_like(source)
+            return state[child] if scheme.lag else scheme.advance(state[child], source)
+
+        hats, integrals = self._hats(xi, fields, integral, n)
+        if n + 1 < scheme.T:
             for child, current in integrals.items():
                 state[child] = scheme.advance(current, hats[child]) if scheme.lag else current
         return [hats[tree] for tree in self.outputs]
+
+    def _hats(self, xi, fields, integral, n=None):
+        """({tree: value}, {tree: its integral}); ``integral(tree, value)`` integrates, coefficients are read at
+        slice ``n`` if given."""
+        hats, integrals, edges = {}, {}, {}
+        for tree, terms in self.terms.items():
+            value = None
+            for coefficient, factors in terms:
+                term = None
+                for edge, power in factors:
+                    if edge not in edges:
+                        kind, d, child = edge
+                        if kind != INT:
+                            source = xi if kind == XI else fields[kind]
+                        else:
+                            if child not in integrals:
+                                integrals[child] = integral(child, hats[child])
+                            source = integrals[child]
+                        edges[edge] = self.scheme.derive(source, d)
+                    factor = edges[edge] if power == 1 else edges[edge].pow(power)
+                    term = factor if term is None else term * factor
+                if term is None:                     # the empty product
+                    term = torch.ones_like(xi[:1])
+                if coefficient is not None:
+                    term = (coefficient if n is None else coefficient[n]) * term
+                value = term if value is None else value + term
+            hats[tree] = value
+        return hats, integrals

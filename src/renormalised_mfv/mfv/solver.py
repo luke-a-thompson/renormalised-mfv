@@ -21,7 +21,7 @@ def write_solver(data_path, *, substeps, hopf_cole=False):
 
 
 def read_solver(data_path):
-    """{'substeps', 'hopf_cole'}, the solver arguments of Features.from_grid."""
+    """{'substeps', 'hopf_cole'}; renormalised_mfv.solver_of turns them into the solver options of from_grid."""
     path = solver_file(data_path)
     if not path.is_file():
         raise FileNotFoundError(f"{path} is missing. Describe the solver of this file once with "
