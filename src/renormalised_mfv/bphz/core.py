@@ -4,7 +4,7 @@ For a tree tau = tau_1 ... tau_m (a product of edges) write ring(tau) = prod_i h
 is the noise, hat of a field is the field, and hat(D^d I[sigma]) = D^d I[hat(sigma)]. Then
 
     hat(tau) = ring(tau) + sum over cuts (rho, theta) of tau with rho divergent   c_rho * ring(theta),
-    c_rho    = - E[ ring(rho) + sum over cuts (rho', theta) of rho, rho' divergent, rho' != rho   c_rho' * ring(theta) ],
+    c_rho    = - E[ ring(rho) + sum over cuts (rho', theta) of rho, rho' divergent, rho' != rho  c_rho' * ring(theta) ],
 
 so that E[hat(rho)] = 0 for every divergent rho. A tree is divergent if it has at least two edges at the root, at
 least one noise and negative degree. Expectations are exact Gaussian moments on the scheme (moments.py), with the
@@ -13,14 +13,17 @@ fields held fixed.
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 import torch
+from torch import Tensor
 
 from .moments import LinearMoments, fourier_expectation, mode_expectation, plain
+from .scheme import Scheme
 from .trees import INT, XI, Edge, Node, cuts, degree, field_names, name, noises
 
 
-def _weights(node):
+def _weights(node: Node) -> set:
     """The trees whose counterterms multiply some node of a weighted tree."""
     return set(node.weights).union(*(_weights(edge.child) for edge in node.edges if edge.kind == INT))
 
@@ -32,22 +35,23 @@ class BPHZ:
     counterterms, which are not implemented; 'ignore' drops those and keeps the leading one.
     """
 
-    def __init__(self, scheme, degrees, *, fields=None, taylor="raise"):
+    def __init__(self, scheme: Scheme, degrees: Mapping, *, fields: Mapping[str, Tensor] | None = None,
+                 taylor: str = "raise") -> None:
         if taylor not in ("raise", "ignore"):
             raise ValueError("taylor must be 'raise' or 'ignore'.")
         self.scheme, self.degrees, self.fields, self.taylor = scheme, dict(degrees), dict(fields or {}), taylor
-        self.counterterms = {}                       # rho -> tensor [T, 1.. or *shape], or None if it vanishes
+        self.counterterms: dict[tuple, Any] = {}     # rho -> tensor [T, 1.. or *shape], or None if it vanishes
         self.conditioned = False                     # whether some counterterm used the fields
-        self._linear_moments = None
+        self._linear_moments: LinearMoments | None = None
 
     @property
-    def linear_moments(self):
+    def linear_moments(self) -> LinearMoments:
         """The covariances of I[xi] on a stationary scheme (moments.LinearMoments)."""
         if self._linear_moments is None:
             self._linear_moments = LinearMoments(self.scheme)
         return self._linear_moments
 
-    def linear_variance(self):
+    def linear_variance(self) -> Tensor:
         """Var(I[xi]), broadcastable to [T, *shape]."""
         scheme = self.scheme
         if scheme.stationary:
@@ -56,10 +60,10 @@ class BPHZ:
         counterterm = self.counterterm((psi, psi))
         return torch.zeros((), dtype=torch.float64) if counterterm is None else -counterterm
 
-    def divergent(self, tree):
+    def divergent(self, tree: tuple) -> bool:
         return len(tree) >= 2 and noises(tree) >= 1 and degree(tree, self.degrees) < 0
 
-    def _subtractions(self, tree, skip_full=False):
+    def _subtractions(self, tree: tuple, skip_full: bool = False) -> Iterator[tuple[tuple, tuple, int]]:
         """(rho, theta, multiplicity) for the cuts of ``tree`` that carry a nonzero counterterm."""
         for (rho, theta, inner), m in cuts(tree).items():
             if not self.divergent(rho) or (skip_full and rho == tree) or self.counterterm(rho) is None:
@@ -71,7 +75,7 @@ class BPHZ:
             yield rho, theta, m
 
     # ------------------------------------------------------------------ counterterms
-    def counterterm(self, rho):
+    def counterterm(self, rho: tuple) -> Tensor | None:
         if rho not in self.counterterms:
             if noises(rho) % 2:                      # an odd polynomial of a centred Gaussian
                 self.counterterms[rho] = None
@@ -79,7 +83,7 @@ class BPHZ:
                 # Fields at the root are deterministic factors of the expectation: group the terms by them, so
                 # that groups cancelling to rounding (e.g. chaoses of different order, or a field times a tree
                 # that is already centred) give no counterterm and need no field values.
-                groups = {}
+                groups: dict[tuple, tuple] = {}
                 for node, coefficient in self._expand(rho, skip_full=True).items():
                     outer = tuple(edge for edge in node.edges if edge.is_field)
                     inner = Node(node.weights, tuple(edge for edge in node.edges if not edge.is_field))
@@ -95,7 +99,7 @@ class BPHZ:
                 self.counterterms[rho] = result
         return self.counterterms[rho]
 
-    def _field(self, kind):
+    def _field(self, kind: str) -> Tensor:
         if kind not in self.fields:
             raise NotImplementedError(
                 f"A counterterm depends on the field {kind}: the expectations are conditioned on its fixed path. "
@@ -103,7 +107,7 @@ class BPHZ:
         self.conditioned = True
         return self.fields[kind]
 
-    def _expectation(self, node):
+    def _expectation(self, node: Node) -> Tensor:
         scheme = self.scheme
         c = {rho: self.counterterms[rho] for rho in _weights(node)}
         if scheme.stationary and plain(node) and all(v.numel() == scheme.T for v in c.values()):
@@ -113,7 +117,7 @@ class BPHZ:
         fields = {kind: self._field(kind) for kind in field_names(node)}
         return torch.as_tensor(mode_expectation(scheme, node, c, fields), dtype=torch.float64)
 
-    def _expand(self, tree, skip_full=False):
+    def _expand(self, tree: tuple, skip_full: bool = False) -> dict[Node, int]:
         """hat(tree) as {weighted tree: coefficient} (see moments.py), every counterterm written out."""
         terms = dict(self._expand_ring(tree))
         for rho, theta, m in self._subtractions(tree, skip_full):
@@ -122,14 +126,14 @@ class BPHZ:
                 terms[node] = terms.get(node, 0) + m * coefficient
         return terms
 
-    def _expand_ring(self, tree):
+    def _expand_ring(self, tree: tuple) -> dict[Node, int]:
         terms = {Node(): 1}
         for kind, d, child in tree:
             if kind == INT:
                 factor = {Node(edges=(Edge(INT, d, node),)): k for node, k in self._expand(child).items()}
             else:
                 factor = {Node(edges=(Edge(kind, d, Node()),)): 1}
-            product = {}
+            product: dict[Node, int] = {}
             for a, k1 in terms.items():
                 for b, k2 in factor.items():
                     node = Node(tuple(sorted(a.weights + b.weights)), tuple(sorted(a.edges + b.edges)))
@@ -138,13 +142,15 @@ class BPHZ:
         return terms
 
     # ------------------------------------------------------------------ features
-    def plan(self, trees, *, renormalized=True, device="cpu"):
+    def plan(self, trees: Sequence[tuple], *, renormalized: bool = True,
+             device: torch.device | str = "cpu") -> EvaluationPlan:
         """Compile the products and cuts once, for either full paths or successive frames."""
         if renormalized and self.scheme.variance is None:
             raise ValueError("Renormalization requires a scheme with a noise law.")
         return EvaluationPlan(self, tuple(trees), renormalized, device)
 
-    def evaluate(self, trees, xi, fields=None, *, renormalized=True):
+    def evaluate(self, trees: Sequence[tuple], xi: Tensor, fields: Mapping[str, Tensor] | None = None, *,
+                 renormalized: bool = True) -> list[Tensor]:
         """Evaluate all outputs on rates xi [B,T,*shape]."""
         return self.plan(trees, renormalized=renormalized, device=xi.device).evaluate(xi, fields or {})
 
@@ -158,16 +164,16 @@ class EvaluationPlan:
     first use.
     """
 
-    def __init__(self, bphz, outputs, renormalized, device):
+    def __init__(self, bphz: BPHZ, outputs: tuple, renormalized: bool, device: torch.device | str) -> None:
         self.scheme, self.outputs = bphz.scheme, outputs
-        self.terms = {}                              # tree -> [(coefficient or None, ((edge, power), ...)), ...]
+        self.terms: dict[tuple, list] = {}           # tree -> [(coefficient or None, ((edge, power), ...)), ...]
         for tree in outputs:
             self._add(bphz, tree, renormalized, device)
 
-    def _add(self, bphz, tree, renormalized, device):
+    def _add(self, bphz: BPHZ, tree: tuple, renormalized: bool, device: torch.device | str) -> None:
         if tree in self.terms:
             return
-        terms = [(None, tree)]
+        terms: list[tuple] = [(None, tree)]
         if renormalized:
             terms += [((m * bphz.counterterms[rho]).to(device), theta) for rho, theta, m in bphz._subtractions(tree)]
         for _, factors in terms:
@@ -176,17 +182,17 @@ class EvaluationPlan:
                     self._add(bphz, child, renormalized, device)
         self.terms[tree] = [(coefficient, tuple(Counter(factors).items())) for coefficient, factors in terms]
 
-    def evaluate(self, xi, fields):
+    def evaluate(self, xi: Tensor, fields: Mapping[str, Tensor]) -> list[Tensor]:
         """The outputs on rates xi [B, T, *shape] and field paths [B or 1, T, *shape]."""
         hats, _ = self._hats(xi, fields, lambda child, source: self.scheme.integrate(source))
         return [hats[tree] for tree in self.outputs]
 
-    def evaluate_frame(self, n, xi, fields, state):
+    def evaluate_frame(self, n: int, xi: Tensor, fields: Mapping[str, Tensor], state: dict) -> list[Tensor]:
         """The outputs at time slice n, on rates and fields [B, *shape]; ``state`` is a dict kept by the caller,
         empty before slice 0."""
         scheme = self.scheme
 
-        def integral(child, source):
+        def integral(child: tuple, source: Tensor) -> Tensor:
             if child not in state:
                 return torch.zeros_like(source)
             return state[child] if scheme.lag else scheme.advance(state[child], source)
@@ -197,14 +203,17 @@ class EvaluationPlan:
                 state[child] = scheme.advance(current, hats[child]) if scheme.lag else current
         return [hats[tree] for tree in self.outputs]
 
-    def _hats(self, xi, fields, integral, n=None):
+    def _hats(self, xi: Tensor, fields: Mapping[str, Tensor], integral: Callable[[tuple, Tensor], Tensor],
+              n: int | None = None) -> tuple[dict[tuple, Tensor], dict[tuple, Tensor]]:
         """({tree: value}, {tree: its integral}); ``integral(tree, value)`` integrates, coefficients are read at
         slice ``n`` if given."""
-        hats, integrals, edges = {}, {}, {}
+        hats: dict[tuple, Tensor] = {}
+        integrals: dict[tuple, Tensor] = {}
+        edges: dict[tuple, Tensor] = {}
         for tree, terms in self.terms.items():
-            value = None
+            value: Any = None
             for coefficient, factors in terms:
-                term = None
+                term: Any = None
                 for edge, power in factors:
                     if edge not in edges:
                         kind, d, child = edge

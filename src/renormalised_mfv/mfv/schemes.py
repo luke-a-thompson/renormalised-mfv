@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
+from typing import Any, Callable, Sequence
 
 import numpy as np
 import torch
 from scipy import integrate
+from torch import Tensor
 
-from ..bphz.scheme import FourierStep, Scheme, silent_slice
+from ..bphz.scheme import FourierStep, Operator, Scheme, silent_slice
 
 
 # ---------------------------------------------------------------------------------------------------- noise laws
-def sincos_basis(grid, modes, length, *, mollified=False):
+def sincos_basis(grid: Any, modes: int, length: float, *, mollified: bool = False) -> np.ndarray:
     """[modes, points]: the periodic basis [1, cos_1, sin_1, cos_2, ...] of NoiseND.WN_space_time in
     FNO-is-already-clean's data_gen, or with the mollifier weights of WN_space_time_KPZ. Kept identical to the
     generator so that the features match the generated data."""
@@ -33,17 +35,17 @@ def sincos_basis(grid, modes, length, *, mollified=False):
 
 
 @lru_cache(maxsize=None)
-def _mollifier_radius():
+def _mollifier_radius() -> float:
     total, _ = integrate.quad(lambda u: np.exp(2.0 - 2.0 / (1.0 - u**2)), -0.9999, 0.9999)
     return 1.0 / total
 
 
-def _mollifier(x):
+def _mollifier(x: float) -> float:
     ratio = abs(x) / _mollifier_radius()
     return 0.0 if ratio >= 1 else float(np.exp(1.0 - 1.0 / (1.0 - ratio**2)))
 
 
-def _rate_variance(times, dt, scale, source):
+def _rate_variance(times: int, dt: float, scale: float, source: str) -> Tensor:
     """[T]: the variance scale² / dt of the rates scale (W_n − W_{n−1}) / dt, zero on the silent slice."""
     variance = torch.full((times,), scale ** 2 / dt, dtype=torch.float64)
     variance[silent_slice(source, times)] = 0.0
@@ -51,7 +53,7 @@ def _rate_variance(times, dt, scale, source):
 
 
 # ---------------------------------------------------------------------------------------------------- operators
-def endpoint_derivative(values, *, axis, dim, spacing, centred):
+def endpoint_derivative(values: Tensor, *, axis: int, dim: int, spacing: float, centred: bool) -> Tensor:
     """Backward or centred difference along spatial axis ``axis`` of ``dim``, on a periodic grid that stores both
     endpoints."""
     at = values.ndim - dim + axis
@@ -66,7 +68,7 @@ def endpoint_derivative(values, *, axis, dim, spacing, centred):
     return torch.cat((derivative, derivative.narrow(at, 0, 1)), at)
 
 
-def implicit_matrix_1d(points, dt, dx, eps, boundary, dtype):
+def implicit_matrix_1d(points: int, dt: float, dx: float, eps: float, boundary: str, dtype: torch.dtype) -> Tensor:
     """(1 − eps dt Δ)⁻¹ for the three-point Laplacian with a "periodic", "dirichlet" or "neumann" boundary."""
     laplacian = torch.diag(-2 * torch.ones(points, dtype=dtype))
     laplacian += torch.diag(torch.ones(points - 1, dtype=dtype), diagonal=1)
@@ -86,29 +88,31 @@ def implicit_matrix_1d(points, dt, dx, eps, boundary, dtype):
 class MatrixStep:
     """Apply a fixed 1D propagator, transferring it once per device."""
 
-    def __init__(self, matrix):
+    def __init__(self, matrix: Tensor) -> None:
         self.matrix = matrix.T
-        self._by_device = {}
+        self._by_device: dict = {}
 
-    def __call__(self, u):
+    def __call__(self, u: Tensor) -> Tensor:
         if u.device not in self._by_device:
             self._by_device[u.device] = self.matrix.to(u.device)
         return u @ self._by_device[u.device]
 
 
-def _frame_step(substeps, power, operator):
+def _frame_step(substeps: int, power: Callable[[int], Tensor],
+                operator: Callable[[Tensor], Operator]) -> dict[str, Any]:
     """k = ``substeps`` implicit steps M with the source f held fixed: out -> M^k out + dt mean(M, ..., M^k) f.
 
     For noise this is the mean of the k-step solution given the increment of the frame. ``power(j)`` is M^j.
     Returns the ``step`` and ``inject`` arguments of Scheme."""
     powers = [power(j) for j in range(1, substeps + 1)]
-    inject = {} if substeps == 1 else {"inject": operator(sum(powers) / substeps)}
+    inject = {} if substeps == 1 else {"inject": operator(sum(powers[1:], powers[0]) / substeps)}
     return {"step": operator(powers[-1]), **inject}
 
 
-def _periodic_frame_step(shape, spacing, dt, eps, substeps):
+def _periodic_frame_step(shape: Sequence[int], spacing: Sequence[float], dt: float, eps: float,
+                         substeps: int) -> dict[str, Any]:
     """_frame_step on the distinct points of a periodic grid in any dimension."""
-    laplacian = 0.
+    laplacian: Any = 0.
     for axis, (size, dx) in enumerate(zip(shape, spacing)):
         k = torch.fft.fftfreq(size, dtype=torch.float64)
         eigenvalues = 4. * torch.sin(torch.pi * k).square() / dx**2
@@ -116,30 +120,43 @@ def _periodic_frame_step(shape, spacing, dt, eps, substeps):
     return _frame_step(substeps, lambda j: (1.0 / (1.0 + eps * (dt / substeps) * laplacian)) ** j, FourierStep)
 
 
-def _axes(*grids, dtype):
-    grids = [torch.asarray(grid, dtype=dtype, copy=True).flatten() for grid in grids]
-    return grids, [float(grid[1] - grid[0]) for grid in grids]
+def _steps(solver: str, substeps: int | None) -> int:
+    """Implicit steps per stored time: one for "nors", ``substeps`` for the other solvers."""
+    if solver == "nors":
+        return 1
+    if type(substeps) is not int or substeps < 1:
+        raise ValueError(f"solver={solver!r} needs substeps, a positive integer, not {substeps!r}.")
+    return substeps
+
+
+def _axes(*grids: Any, dtype: torch.dtype) -> tuple[list[Tensor], list[float]]:
+    flat = [torch.asarray(grid, dtype=dtype, copy=True).flatten() for grid in grids]
+    return flat, [float(grid[1] - grid[0]) for grid in flat]
 
 
 # ---------------------------------------------------------------------------------------------------- schemes
-def scheme_1d(T, X, *, noise, truncation=None, domain=None, scale, solver, substeps=None, boundary="periodic",
-              ic_boundary=None, stencil=None, eps=1.0, dtype=torch.float64):
+def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = None, domain: float | None = None,
+              scale: float, solver: str, substeps: int | None = None, boundary: str = "periodic",
+              ic_boundary: str | None = None, stencil: str | None = None, eps: float = 1.0,
+              dtype: torch.dtype = torch.float64) -> Scheme:
     """The implicit heat step on a grid that stores both endpoints, with boundary condition ``boundary`` (and
     ``ic_boundary`` for the heat flow of the initial condition, "nors" only).
 
     ``noise`` "white" or "kpz": truncation + 1 sin/cos modes on a domain of length ``domain`` (by default the
     extent of X); None: no noise law. ``stencil``: "backward" (also None) or "centred"."""
     (T, X), (dt, dx) = _axes(T, X, dtype=dtype)
-    source, steps = ("right_in", 1) if solver == "nors" else ("left", substeps)
+    source, steps = "right_in" if solver == "nors" else "left", _steps(solver, substeps)
 
-    def operators(condition):
+    def operators(condition: str) -> dict[str, Any]:
         small = implicit_matrix_1d(len(X), dt / steps, dx, eps, condition, dtype)
         return _frame_step(steps, lambda j: small if j == 1 else torch.linalg.matrix_power(small, j), MatrixStep)
 
     heat = operators(boundary)
     initial = heat["step"] if ic_boundary in (None, boundary) else operators(ic_boundary)["step"]
-    law = {}
+    law: dict[str, Any] = {}
     if noise is not None:
+        if truncation is None:
+            raise ValueError(f"noise={noise!r} needs truncation.")
         length = float(X[-1] - X[0]) if domain is None else float(domain)
         law = {"basis": [sincos_basis(X.numpy(), truncation + 1, length, mollified=noise == "kpz")],
                "variance": _rate_variance(len(T), dt, scale, source)}
@@ -149,8 +166,10 @@ def scheme_1d(T, X, *, noise, truncation=None, domain=None, scale, solver, subst
         derivative=lambda f, axis: endpoint_derivative(f, axis=0, dim=1, spacing=dx, centred=stencil == "centred"))
 
 
-def scheme_2d(T, X, Y, *, noise, truncation=None, domain=None, scale, solver, substeps=None, stencil=None, eps=1.0,
-              dtype=torch.float64):
+def scheme_2d(T: Any, X: Any, Y: Any, *, noise: str | None, truncation: int | tuple[int, int] | None = None,
+              domain: float | tuple[float, float] | None = None, scale: float, solver: str,
+              substeps: int | None = None, stencil: str | None = None, eps: float = 1.0,
+              dtype: torch.dtype = torch.float64) -> Scheme:
     """A periodic heat step over all stored points: for "nors" the explicit nine-point step with right sources,
     otherwise ``substeps`` implicit steps.
 
@@ -159,28 +178,29 @@ def scheme_2d(T, X, Y, *, noise, truncation=None, domain=None, scale, solver, su
     distinct periodic points, "backward" or "centred" for the stencils of grids that store both endpoints."""
     (T, X, Y), (dt, dx, dy) = _axes(T, X, Y, dtype=dtype)
     source = "right_out" if solver == "nors" else "left"
-    law = {}
+    law: dict[str, Any] = {}
     if noise is not None:
-        counts = (truncation,) * 2 if np.isscalar(truncation) else tuple(truncation)
+        if truncation is None:
+            raise ValueError(f"noise={noise!r} needs truncation.")
+        counts = (truncation,) * 2 if isinstance(truncation, int) else tuple(truncation)
         lengths = (float(X[-1] - X[0]), float(Y[-1] - Y[0])) if domain is None else \
-            (domain,) * 2 if np.isscalar(domain) else tuple(domain)
+            (domain,) * 2 if isinstance(domain, (int, float)) else tuple(domain)
         if len(counts) != 2 or len(lengths) != 2:
             raise ValueError("Expected one noise truncation and domain length per spatial axis.")
         law = {"basis": [sincos_basis(g.numpy(), n, length) for g, n, length in zip((X, Y), counts, lengths)],
                "variance": _rate_variance(len(T), dt, scale, source)}
 
-    def nine_point_step(u):
+    def nine_point_step(u: Tensor) -> Tensor:
         up, down = torch.roll(u, 1, -2), torch.roll(u, -1, -2)
         cross = up + down + torch.roll(u, 1, -1) + torch.roll(u, -1, -1)
         diagonal = torch.roll(up, 1, -1) + torch.roll(up, -1, -1) + torch.roll(down, 1, -1) + torch.roll(down, -1, -1)
         return u + eps * dt / dx ** 2 * (0.5 * cross + 0.25 * diagonal - 3.0 * u)
 
-    if solver == "nors":
-        operators = {"step": nine_point_step}
-    else:
-        operators = _periodic_frame_step((len(X), len(Y)), (dx, dy), dt, eps, substeps)
+    operators: dict[str, Any] = {"step": nine_point_step}
+    if solver != "nors":
+        operators = _periodic_frame_step((len(X), len(Y)), (dx, dy), dt, eps, _steps(solver, substeps))
 
-    def derivative(f, axis):
+    def derivative(f: Tensor, axis: int) -> Tensor:
         spacing = (dx, dy)[axis]
         if stencil is None:
             return (torch.roll(f, -1, axis - 2) - torch.roll(f, 1, axis - 2)) / (2.0 * spacing)
@@ -190,7 +210,7 @@ def scheme_2d(T, X, Y, *, noise, truncation=None, domain=None, scale, solver, su
                   **operators, **law)
 
 
-def scheme_lattice(T, axes, *, scale, substeps=1, eps=1.0):
+def scheme_lattice(T: Any, axes: Sequence[Any], *, scale: float, substeps: int = 1, eps: float = 1.0) -> Scheme:
     """``substeps`` periodic implicit steps with left sources and one independent noise value per cell, in any
     dimension. Each axis holds the distinct lattice points, without a duplicated endpoint. The rate variance is
     scale² / (dt × cell volume)."""
@@ -204,7 +224,7 @@ def scheme_lattice(T, axes, *, scale, substeps=1, eps=1.0):
                   variance=_rate_variance(times, dt, scale, "left") / math.prod(spacing))
 
 
-def _uniform_spacing(axis):
+def _uniform_spacing(axis: Any) -> float:
     delta = np.diff(np.asarray(axis, dtype=np.float64).ravel())
     if not len(delta) or delta[0] <= 0 or not np.allclose(delta, delta[0], rtol=1e-6, atol=0):
         raise ValueError("Expected a uniformly increasing lattice grid.")

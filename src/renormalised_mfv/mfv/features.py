@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import copy
 from fractions import Fraction
-from typing import Dict, Mapping, Optional, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 import torch
+from torch import Tensor
 
-from ..bphz import BPHZ, INT, XI, Scheme, field_names, name, noises
+from ..bphz import BPHZ, INT, XI, EvaluationPlan, Scheme, field_names, name, noises
 from ..symbols import Tree, check_trees
 from .product_rule import gradient_factors, gradient_product
 
@@ -45,7 +46,7 @@ class Features:
         self.degrees = {XI: Fraction(noise_degree), INT: Fraction(2), **{field: Fraction(2) for field in self.fields}}
         self.bphz = BPHZ(scheme, self.degrees, taylor=taylor)
         self._plans: dict = {}
-        self._gradient: Dict[int, tuple] = {}            # channel -> tree evaluated by the product rule
+        self._gradient: dict[int, tuple] = {}            # channel -> tree evaluated by the product rule
         if product_rule:
             if scheme.dim != 1 or scheme.variance is None:
                 raise ValueError("The product rule needs a 1D scheme with a noise law.")
@@ -53,12 +54,12 @@ class Features:
         self._direct = [i for i in range(len(self.trees)) if i not in self._gradient]
 
     # ------------------------------------------------------------------ inputs
-    def _tensor(self, value, device=None):
+    def _tensor(self, value: Any, device: torch.device | str | None = None) -> Tensor:
         if isinstance(value, np.ndarray) and not value.flags.writeable:
             value = value.copy()
         return torch.as_tensor(value, dtype=self.dtype, device=device)
 
-    def rates(self, W, diff=True):
+    def rates(self, W: Any, diff: bool = True) -> Tensor:
         """The noise rates [B, T, *shape] of cumulative noise W, zero on the silent slice of the scheme."""
         W = self._tensor(W) * self.scale
         if not diff:
@@ -67,7 +68,7 @@ class Features:
         rates = torch.diff(W, dim=1) / self.scheme.dt
         return torch.cat((rates, zero) if self.scheme.lag else (zero, rates), dim=1)
 
-    def _paths(self, U0, fields, device):
+    def _paths(self, U0: Any, fields: Mapping[str, Any] | None, device: torch.device | str) -> dict[str, Tensor]:
         """{name: path [B or 1, T, *shape]} of the fields given as an initial condition and as paths."""
         grid = (self.scheme.T,) + self.scheme.shape
         fields = dict(fields or {})
@@ -85,7 +86,7 @@ class Features:
             paths[INITIAL] = self.scheme.initial(u0 if u0.ndim == len(grid) else torch.broadcast_to(u0, grid[1:])[None])
         return paths
 
-    def condition_on(self, U0=None, fields: Optional[Mapping] = None) -> Features:
+    def condition_on(self, U0: Any = None, fields: Mapping[str, Any] | None = None) -> Features:
         """Features whose counterterms are conditioned on fixed fields: an initial condition U0 [*shape] and paths
         ``fields`` {name: [T, *shape]}. Needed when a counterterm involves a field; ``build`` then uses these
         fields and takes no others in their place."""
@@ -101,14 +102,15 @@ class Features:
         return other
 
     # ------------------------------------------------------------------ building
-    def _plan(self, renormalized, device):
+    def _plan(self, renormalized: bool, device: torch.device | str) -> EvaluationPlan:
         key = (renormalized, torch.device(device))
         if key not in self._plans:
             trees = [self.trees[i] for i in self._direct]
             self._plans[key] = self.bphz.plan(trees, renormalized=renormalized, device=device)
         return self._plans[key]
 
-    def build(self, W, U0=None, *, diff=True, renormalized=True, fields=None):
+    def build(self, W: Any, U0: Any = None, *, diff: bool = True, renormalized: bool = True,
+              fields: Mapping[str, Any] | None = None) -> Tensor:
         """Evaluate one differentiable batch on the device of W."""
         scheme = self.scheme
         rates = self.rates(W, diff)
@@ -131,15 +133,16 @@ class Features:
         shape = (len(rates),) + grid                     # a channel of shared fields has batch 1
         return torch.stack([values[channel].expand(shape) for channel in range(len(self.names))], dim=-1)
 
-    def build_batches(self, W, U0=None, *, batch_size=100, device="cpu", output_dtype=None,
-                      diff=True, renormalized=True, fields=None):
+    def build_batches(self, W: Any, U0: Any = None, *, batch_size: int = 100, device: torch.device | str = "cpu",
+                      output_dtype: torch.dtype | None = None, diff: bool = True, renormalized: bool = True,
+                      fields: Mapping[str, Any] | None = None) -> Tensor:
         """``build`` in chunks of ``batch_size`` samples on ``device``, without gradients; the result is on the
         CPU. U0 [N, *shape] and fields [N, T, *shape] are per sample, anything smaller is shared."""
         samples, grid = len(W), (self.scheme.T,) + self.scheme.shape
         if batch_size < 1 or samples < 1:
             raise ValueError("A nonempty sample batch and positive batch_size are required.")
 
-        def chunk(value, part, ndim):
+        def chunk(value: Any, part: slice, ndim: int) -> Any:
             return value[part] if value is not None and np.ndim(value) == ndim and len(value) == samples else value
 
         result = torch.empty((samples,) + grid + (len(self.names),), dtype=output_dtype or self.dtype)
@@ -151,8 +154,9 @@ class Features:
                     fields={field: chunk(value, part, len(grid) + 1) for field, value in (fields or {}).items()})
         return result
 
-    def build_from_increments(self, increments, U0=None, *, batch, save_every=1, device="cpu",
-                              arms=("raw", "renormalized"), output_dtype=None):
+    def build_from_increments(self, increments: Iterable[Any], U0: Any = None, *, batch: int, save_every: int = 1,
+                              device: torch.device | str = "cpu", arms: Sequence[str] = ("raw", "renormalized"),
+                              output_dtype: torch.dtype | None = None) -> tuple[dict[str, Tensor], Tensor]:
         """Stream T-1 noise increments [B, *shape], keeping every ``save_every``-th time slice.
 
         Returns ({arm: [B, saved, *shape, C]}, cumulative noise [B, saved, *shape]). Only the integrals of the
@@ -177,7 +181,8 @@ class Features:
                    for arm in plans}
         noise = torch.empty(saved, device=device, dtype=self.dtype)
         zero = torch.zeros(shape, device=device, dtype=self.dtype)
-        cumulative, fields = zero, {}
+        cumulative = zero
+        fields: dict[str, Tensor] = {}
         if INITIAL in self.fields:
             u0 = zero[:1] if U0 is None else self._tensor(U0, device)
             fields[INITIAL] = u0 if u0.ndim == len(shape) else torch.broadcast_to(u0, scheme.shape)[None]
@@ -208,34 +213,29 @@ class Features:
         return outputs, noise
 
     # ------------------------------------------------------------------ diagnostics
-    def index(self, channel) -> int:
+    def index(self, channel: Tree | str) -> int:
         """Position of a channel, given as a tree or its name: values[..., features.index(psi**2)]."""
         if str(channel) not in self.names:
             raise KeyError(f"{channel} is not a channel; the channels are {', '.join(self.names)}.")
         return self.names.index(str(channel))
 
-    def noise_order(self, channel) -> int:
+    def noise_order(self, channel: Tree | str) -> int:
         """The number of noises in a channel, given as a tree or its name."""
         return noises(self.trees[self.index(channel)])
 
     @property
-    def linear_variance(self):
-        """[T]: the variance of I[xi] on a scheme invariant under translation."""
-        return self.bphz.linear_moments.variance
-
-    @property
-    def linear_variance_grid(self):
+    def linear_variance_grid(self) -> Tensor:
         """[T, *shape]: the variance of I[xi] at each point."""
         if self.scheme.variance is None:
             raise ValueError("The variance requires a noise law.")
         return self.bphz.linear_variance().expand((self.scheme.T,) + self.scheme.shape)
 
-    def contraction_constants(self):
+    def contraction_constants(self) -> dict[int, Tensor]:
         """{r: [T]} spatially reduced time sums of the contractions with r >= 2 lines met so far."""
         self._plan(True, "cpu")
         return {r: table.sum(1) for r, table in self.bphz.linear_moments.tables.items() if r >= 2}
 
-    def subtracted_expectations(self):
+    def subtracted_expectations(self) -> dict[str, np.ndarray]:
         """{tree name: [T, *shape]} the expectation subtracted at every divergent tree met so far (minus its
         counterterm)."""
         full = (self.scheme.T,) + self.scheme.shape

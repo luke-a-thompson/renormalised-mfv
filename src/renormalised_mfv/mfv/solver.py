@@ -5,22 +5,25 @@
 ``substeps`` is the number of solver steps between two stored frames. ``hopf_cole`` says that the solution is the
 logarithm of a stochastic heat equation, so that the solver never formed (d_x h)^2.
 """
+from __future__ import annotations
+
 import argparse
 import json
+from os import PathLike
 from pathlib import Path
 
 
-def solver_file(data_path):
+def solver_file(data_path: str | PathLike) -> Path:
     return Path(f"{data_path}.solver.json")
 
 
-def write_solver(data_path, *, substeps, hopf_cole=False):
+def write_solver(data_path: str | PathLike, *, substeps: int, hopf_cole: bool = False) -> None:
     if type(substeps) is not int or substeps < 1 or type(hopf_cole) is not bool:
         raise ValueError("substeps must be a positive integer and hopf_cole a boolean.")
     solver_file(data_path).write_text(json.dumps({"substeps": substeps, "hopf_cole": hopf_cole}) + "\n")
 
 
-def read_solver(data_path):
+def read_solver(data_path: str | PathLike) -> dict:
     """{'substeps', 'hopf_cole'}; renormalised_mfv.solver_of turns them into the solver options of from_grid."""
     path = solver_file(data_path)
     if not path.is_file():

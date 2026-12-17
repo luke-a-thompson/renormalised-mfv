@@ -1,7 +1,8 @@
 """Must type-check without errors."""
 import numpy as np
 
-from renormalised_mfv import Convolved, Dx, Dy, Features, Field, I, NoisyProduct, Product, Tree, from_grid, solver_of, u0, xi
+from renormalised_mfv import Dx, Dy, Features, Field, I, Tree, from_grid, solver_of, u0, xi
+from renormalised_mfv.symbols import Convolved, NoisyProduct, Product
 
 psi: Convolved = I(xi)
 square: Product = psi**2

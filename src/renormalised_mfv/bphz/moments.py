@@ -16,13 +16,16 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from typing import Any, Iterator, Mapping, Sequence
 
 import torch
+from torch import Tensor
 
-from .trees import INT, XI, Node, noises
+from .scheme import Scheme
+from .trees import INT, XI, Edge, Node, noises
 
 
-def matchings(items):
+def matchings(items: list) -> Iterator[tuple]:
     """All perfect matchings of a list."""
     if not items:
         yield ()
@@ -32,7 +35,7 @@ def matchings(items):
             yield ((items[0], items[i]),) + rest
 
 
-def plain(node):
+def plain(node: Node) -> bool:
     """No field and no differentiated noise leaf: what the diagrams of fourier_expectation cover."""
     return all((kind == XI and not any(d)) or (kind == INT and plain(child)) for kind, d, child in node.edges)
 
@@ -46,7 +49,7 @@ class LinearMoments:
     A**(t-s) V_s for t >= s. Keep V, never a [T,T,*space] field.
     """
 
-    def __init__(self, scheme):
+    def __init__(self, scheme: Scheme) -> None:
         if not scheme.stationary:
             raise ValueError("Fourier covariances require translation invariance.")
         self.space = tuple(range(-scheme.dim, 0))
@@ -63,9 +66,9 @@ class LinearMoments:
         for t in range(1, scheme.T):
             self.V[t] = decay * self.V[t - 1] + power * scheme.variance[t - self.offset]
         self.variance = self.V.mean(self.space)
-        self.tables = {}
+        self.tables: dict[int, Tensor] = {}
 
-    def contraction(self, r):
+    def contraction(self, r: int) -> Tensor:
         """[t,s] = sum_z K(t,s,z) Cov(X_t(z), X_s(0))**r. Reduce space in blocks."""
         if r in self.tables:
             return self.tables[r]
@@ -93,7 +96,7 @@ class LinearMoments:
         return table
 
 
-def _local_moment(moments, node, c):
+def _local_moment(moments: LinearMoments, node: Node, c: Mapping[tuple, Tensor]) -> Tensor | None:
     """Contract Gaussian factors at one vertex, or two linked by one kernel.
 
     Recognize the diagram by its edges, independently of spatial dimension, tree
@@ -140,7 +143,8 @@ def _local_moment(moments, node, c):
     return total
 
 
-def _diagram(scheme, node, c, weight, kernels, leaves):
+def _diagram(scheme: Scheme, node: Node, c: Mapping[tuple, Tensor], weight: list, kernels: list,
+             leaves: list) -> int:
     """Append the vertices, kernel edges and noise leaves of a weighted tree; returns the vertex of its root."""
     vertex = len(weight)
     w = torch.ones(scheme.T, dtype=torch.float64)
@@ -156,27 +160,32 @@ def _diagram(scheme, node, c, weight, kernels, leaves):
     return vertex
 
 
-def fourier_expectation(scheme, moments, node, c):
+def fourier_expectation(scheme: Scheme, moments: LinearMoments, node: Node, c: Mapping[tuple, Tensor]) -> Tensor:
     """E[value of the weighted tree] as a function of time, [T]; ``moments`` is LinearMoments(scheme) and ``c``
     maps rho to its counterterm [T]."""
     result = _local_moment(moments, node, c)
     if result is not None:
         return result
-    weight, kernels, leaves = [], [], []
+    weight: list[Tensor] = []
+    kernels: list[tuple] = []
+    leaves: list[int] = []
     _diagram(scheme, node, c, weight, kernels, leaves)
     if len(leaves) % 2:
         return torch.zeros(scheme.T, dtype=torch.float64)
     covariance = scheme.covariance_hat()
     diagrams = Counter(tuple(sorted(tuple(sorted(pair)) for pair in m)) for m in matchings(leaves))
-    return sum(m * _reduce(scheme, weight, kernels + [(u, v, covariance) for u, v in pairs])
-               for pairs, m in diagrams.items())
+    total = torch.zeros(scheme.T, dtype=torch.float64)
+    for pairs, m in diagrams.items():
+        total = total + m * _reduce(scheme, weight, kernels + [(u, v, covariance) for u, v in pairs])
+    return total
 
 
-def _reduce(scheme, weight, edges):
+def _reduce(scheme: Scheme, weight: Sequence[Tensor], edges: Sequence[tuple]) -> Tensor:
     """Sum a diagram over the time and position of every vertex except vertex 0; returns [T]."""
-    space, weight, factor = tuple(range(scheme.dim)), list(weight), {}
+    space, weight = tuple(range(scheme.dim)), list(weight)
+    factor: dict[tuple, Tensor] = {}
 
-    def add(u, v, f):                                   # f [*K, t_u, t_v]
+    def add(u: int, v: int, f: Tensor) -> None:                                   # f [*K, t_u, t_v]
         if u == v:
             weight[u] = weight[u] * f.mean(dim=space).diagonal().real
             return
@@ -186,7 +195,7 @@ def _reduce(scheme, weight, edges):
             f = torch.fft.fftn(torch.fft.ifftn(factor[u, v], dim=space) * torch.fft.ifftn(f, dim=space), dim=space)
         factor[u, v] = f
 
-    def take(u, v):
+    def take(u: int, v: int) -> Tensor:
         return factor.pop((u, v)) if u < v else factor.pop((v, u)).conj().transpose(-1, -2)
 
     for u, v, f in edges:
@@ -209,15 +218,17 @@ def _reduce(scheme, weight, edges):
 
 
 # ---------------------------------------------------------------------- any scheme: products of one-noise factors
-def evaluate(scheme, node, xi, c, fields, memo=None):
+def evaluate(scheme: Scheme, node: Node, xi: Tensor | None, c: Mapping[tuple, Tensor],
+             fields: Mapping[str, Tensor], memo: dict | None = None) -> Any:
     """Plain value of a weighted tree on the noise input xi [B, T, *shape] (None if the tree has no noise)."""
     memo = {} if memo is None else memo
-    value = 1.0
+    value: Any = 1.0
     for rho in node.weights:
         value = value * c[rho]
     for edge in node.edges:
         if edge not in memo:
             kind, d, child = edge
+            source: Any
             if kind == XI:
                 source = xi
             elif kind == INT:
@@ -232,7 +243,7 @@ def evaluate(scheme, node, xi, c, fields, memo=None):
     return value
 
 
-def _shift_invariant(edge):
+def _shift_invariant(edge: Edge) -> bool:
     """A kernel chain down to one noise, with no multiplier on the way: its response to a later time slice is the
     shifted response to an earlier one."""
     kind, _, child = edge
@@ -240,9 +251,10 @@ def _shift_invariant(edge):
                           and _shift_invariant(child.edges[0]))
 
 
-def mode_expectation(scheme, node, c, fields):
+def mode_expectation(scheme: Scheme, node: Node, c: Mapping[tuple, Tensor], fields: Mapping[str, Tensor]) -> Any:
     """E[value of the weighted tree] on the grid, [T, *shape] (or broadcastable to it)."""
-    value, linear = 1.0, []
+    value: Any = 1.0
+    linear: list[Edge] = []
     for rho in node.weights:
         value = value * c[rho]
     for edge in node.edges:
@@ -268,7 +280,7 @@ def mode_expectation(scheme, node, c, fields):
     # A response at 0 therefore cannot stand in for the later impulses.
     if not scheme.lag and slices[0] == 0:
         fast = False
-    cov = {pair: 0.0 for pair in pairs}
+    cov: dict[tuple, Any] = {pair: 0.0 for pair in pairs}
     for e in scheme.mode_chunks(slices[:1] if fast else slices):
         response = {edge: evaluate(scheme, Node(edges=(edge,)), e, c, fields) for edge in distinct}
         for a, b in pairs:
@@ -280,10 +292,10 @@ def mode_expectation(scheme, node, c, fields):
                 shift = n - slices[0]
                 total[shift:] += scheme.variance[n] / scheme.variance[slices[0]] * first[:scheme.T - shift]
             cov[pair] = total
-    total = 0.0
+    moment: Any = 0.0
     for m in matchings(linear):
-        term = 1.0
+        term: Any = 1.0
         for pair in m:
             term = term * cov[tuple(sorted(pair))]
-        total = total + term
-    return value * total
+        moment = moment + term
+    return value * moment

@@ -38,5 +38,14 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 indent-width = 4
+
+[tool.ruff.lint.per-file-ignores]
+"tests/typing/*" = ["B018", "F401"]             # bare expressions that a type checker must accept or refuse
+"tests/*" = ["E731"]                             # short operators written as lambdas
+
+[tool.mypy]
+files = ["src"]
+disallow_untyped_defs = true
+ignore_missing_imports = true

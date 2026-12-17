@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import math
 from itertools import islice, product
+from typing import Any, Callable, Iterator, Sequence
 
 import torch
+from torch import Tensor
+
+Operator = Callable[[Tensor], Tensor]
 
 
-def silent_slice(source, times):
+def silent_slice(source: str, times: int) -> int:
     """The time slice of the rates that carries no increment of the cumulative noise: a left source reads the
     increment that follows its slice, so the last slice has none; a right source reads the one before it."""
     return times - 1 if source == "left" else 0
@@ -22,12 +26,12 @@ def silent_slice(source, times):
 class FourierStep:
     """Periodic step defined by a real, even Fourier multiplier on the full grid."""
 
-    def __init__(self, symbol):
+    def __init__(self, symbol: Any) -> None:
         self.symbol = torch.as_tensor(symbol, dtype=torch.float64)
         self.dims = tuple(range(-self.symbol.ndim, 0))
-        self._half = {}
+        self._half: dict = {}
 
-    def __call__(self, u):
+    def __call__(self, u: Tensor) -> Tensor:
         key = u.device, u.dtype
         if key not in self._half:
             self._half[key] = self.symbol[..., :self.symbol.shape[-1] // 2 + 1].to(u)
@@ -51,8 +55,10 @@ class Scheme:
     three for a scheme that only evaluates raw features.
     """
 
-    def __init__(self, *, times, dt, shape, step, source, derivative=None, initial_step=None, inject=None,
-                 duplicate=False, variance=None, basis=None, spectrum=None):
+    def __init__(self, *, times: int, dt: float, shape: Sequence[int], step: Operator, source: str,
+                 derivative: Callable[[Tensor, int], Tensor] | None = None, initial_step: Operator | None = None,
+                 inject: Operator | None = None, duplicate: bool = False, variance: Any = None,
+                 basis: Sequence[Any] | None = None, spectrum: Any = None) -> None:
         if source not in ("right_in", "right_out", "left"):
             raise ValueError("source must be 'right_in', 'right_out' or 'left'.")
         has_covariance = basis is not None or spectrum is not None
@@ -62,19 +68,23 @@ class Scheme:
         self.T, self.dt, self.shape, self.dim = int(times), float(dt), tuple(shape), len(shape)
         if inject is not None and source == "right_out":
             raise ValueError("inject applies to sources added before the step.")
-        self.step, self.source, self.derivative, self.inject = step, source, derivative, inject
+        self.step, self.source, self.inject = step, source, inject
+        self.derivative: Any = derivative
         self.lag, self.silent_slice = int(source == "left"), silent_slice(source, self.T)
         self.initial_step = step if initial_step is None else initial_step
-        self.variance = None if variance is None else torch.as_tensor(variance, dtype=torch.float64)
-        self.basis = None if basis is None else [torch.as_tensor(b, dtype=torch.float64) for b in basis]
+        # Any: None without a noise law, which the callers check once rather than at every use
+        self.variance: Any = None if variance is None else torch.as_tensor(variance, dtype=torch.float64)
+        self.basis: Any = None if basis is None else [torch.as_tensor(b, dtype=torch.float64) for b in basis]
         self.duplicate = bool(duplicate)
         self.periodic_shape = tuple(n - 1 for n in self.shape) if duplicate else self.shape
         self._spectrum = None if spectrum is None else torch.as_tensor(spectrum, dtype=torch.float64)
         self._space = tuple(range(-self.dim, 0))
-        self._kernels, self._stationary, self._mode_cache = {}, None, None
+        self._kernels: dict[tuple, Tensor] = {}
+        self._stationary: bool | None = None
+        self._mode_cache: Tensor | None = None
 
     # ------------------------------------------------------------------ the operations of the features
-    def advance(self, previous, source):
+    def advance(self, previous: Tensor, source: Tensor) -> Tensor:
         """One update of an integral, given the correctly time-aligned source."""
         if self.source == "right_out":
             return self.step(previous) + self.dt * source
@@ -82,7 +92,7 @@ class Scheme:
             return self.step(previous) + self.dt * self.inject(source)
         return self.step(previous + self.dt * source)
 
-    def integrate(self, f):
+    def integrate(self, f: Tensor) -> Tensor:
         """The heat integral of f [B, T, *shape]."""
         # Keep previous states immutable for differentiable raw feature builds.
         path = [torch.zeros_like(f[:, 0])]
@@ -90,13 +100,13 @@ class Scheme:
             path.append(self.advance(path[-1], f[:, n - self.lag]))
         return torch.stack(path, dim=1)
 
-    def derive(self, f, d):
+    def derive(self, f: Tensor, d: Sequence[int]) -> Tensor:
         for axis, order in enumerate(d):
             for _ in range(order):
                 f = self.derivative(f, axis)
         return f
 
-    def initial(self, u0):
+    def initial(self, u0: Tensor) -> Tensor:
         """The path [B, T, *shape] of u0 [B, *shape] under the initial propagator."""
         path = [torch.as_tensor(u0)]
         for _ in range(1, self.T):
@@ -104,7 +114,7 @@ class Scheme:
         return torch.stack(path, dim=1)
 
     # ------------------------------------------------------------------ the noise law in modes
-    def mode_chunks(self, slices=None, max_elements=2 ** 26):
+    def mode_chunks(self, slices: Sequence[int] | None = None, max_elements: int = 2 ** 26) -> Iterator[Tensor]:
         """Batches [b, T, *shape] of deterministic inputs e with sum over all batches of e (x) e = Cov(xi).
 
         Each input is one basis function on one time slice. ``slices`` restricts the time slices."""
@@ -120,11 +130,11 @@ class Scheme:
                     e[:, n] = self.variance[n].sqrt() * part
                     yield e
 
-    def _modes(self):
+    def _modes(self) -> Tensor:
         """[m, *shape] functions whose sum of e (x) e is the spatial covariance. An axis with more basis functions
         than points is replaced by the at most ``points`` principal ones of the same covariance."""
         if self._mode_cache is None:
-            modes = None
+            modes: Any = None
             for b in self.basis:
                 if len(b) > b.shape[1]:
                     values, vectors = torch.linalg.eigh(b.T @ b)
@@ -133,25 +143,25 @@ class Scheme:
                 modes = b if modes is None else \
                     torch.einsum("m...,nz->mn...z", modes, b).reshape(-1, *modes.shape[1:], b.shape[1])
             self._mode_cache = modes
-        return self._mode_cache
+        return modes if self._mode_cache is None else self._mode_cache
 
     # ------------------------------------------------------------------ Fourier symbols for the exact moments
-    def _to_periodic(self, f):
+    def _to_periodic(self, f: Tensor) -> Tensor:
         return f[(...,) + tuple(slice(0, n) for n in self.periodic_shape)]
 
-    def _from_periodic(self, f):
+    def _from_periodic(self, f: Tensor) -> Tensor:
         if self.duplicate:
             for axis in self._space:
                 f = torch.cat((f, f.narrow(axis, 0, 1)), dim=axis)
         return f
 
-    def _response(self, d):
+    def _response(self, d: Sequence[int]) -> Tensor:
         """Response at time t to a point source at time s and the spatial origin."""
         f = torch.zeros((self.T, self.T) + self.periodic_shape, dtype=torch.float64)
         f[(torch.arange(self.T), torch.arange(self.T)) + (0,) * self.dim] = 1.0
         return self._to_periodic(self.derive(self.integrate(self._from_periodic(f)), d))
 
-    def kernel_hat(self, d):
+    def kernel_hat(self, d: Sequence[int]) -> Tensor:
         """[*periodic_shape, T, T] complex: entry (t, s) is the spatial Fourier transform of the kernel of D^d I
         from a source at time s to the value at time t (valid when the scheme is stationary)."""
         d = tuple(d)
@@ -160,12 +170,12 @@ class Scheme:
             self._kernels[d] = hat.permute(*range(2, 2 + self.dim), 1, 0).contiguous()
         return self._kernels[d]
 
-    def covariance_hat(self):
+    def covariance_hat(self) -> Tensor:
         """[*periodic_shape, T, T]: Fourier transform of Cov(xi(t, x), xi(s, y)) in x - y."""
         return (self.spectrum[..., None, None] * torch.diag(self.variance)).to(torch.complex128)
 
     @property
-    def spectrum(self):
+    def spectrum(self) -> Any:
         """Eigenvalues of Q on the periodic grid, or None if Q is not translation invariant there."""
         if self._spectrum is None and self.basis is not None and self._stationary is not False:
             factors = []
@@ -183,7 +193,7 @@ class Scheme:
             self._spectrum = spectrum
         return self._spectrum
 
-    def _translation_invariant(self, operator, max_elements=2 ** 19):
+    def _translation_invariant(self, operator: Operator, max_elements: int = 2 ** 19) -> bool:
         """Every column of a translation-invariant linear operator is a shift of the first."""
         n = math.prod(self.periodic_shape)
         chunk = max(1, max_elements // n)
@@ -202,7 +212,7 @@ class Scheme:
         return True
 
     @property
-    def stationary(self):
+    def stationary(self) -> bool:
         """Whether the noise and each spatial operator are translation invariant."""
         if self._stationary is None:
             ok = self.spectrum is not None and all(

@@ -11,12 +11,16 @@ renormalized features differ by exactly the same counterterm as with the direct 
 """
 from __future__ import annotations
 
-import torch
+from typing import Mapping
 
+import torch
+from torch import Tensor
+
+from ..bphz.core import BPHZ
 from ..bphz.trees import INT, XI, Edge, has_derivative, name, noises
 
 
-def gradient_factors(tree):
+def gradient_factors(tree: tuple) -> tuple[str, ...] | None:
     """The two factors of I[(d_x F)(d_x G)], None for a tree without derivatives, an error for any other tree.
 
     A factor is XI for F = I[xi], or the name of a field that solves the heat equation without a source."""
@@ -30,11 +34,13 @@ def gradient_factors(tree):
                               f"initial path (height 2), not {name(tree)}.")
 
 
-def gradient_product(bphz, eps, tree, rates, paths, *, renormalized):
+def gradient_product(bphz: BPHZ, eps: float, tree: tuple, rates: Tensor, paths: Mapping[str, Tensor], *,
+                     renormalized: bool) -> Tensor:
     """The path of ``tree`` = I[(d_x F)(d_x G)] for one batch of noise rates and field paths, on the scheme and
     with the counterterms of ``bphz``; ``eps`` is the diffusion coefficient."""
     scheme, rho = bphz.scheme, tree[0].child
     kinds = gradient_factors(tree)
+    assert kinds is not None, "gradient_product takes the trees that gradient_factors accepts"
     path = {kind: scheme.integrate(rates) if kind == XI else paths[kind] for kind in set(kinds)}
     F, G = (path[kind] for kind in kinds)
     value = -F * G
@@ -48,7 +54,7 @@ def gradient_product(bphz, eps, tree, rates, paths, *, renormalized):
     if noises(rho) == 2:
         full = (scheme.T,) + scheme.shape
         value = value + (bphz.linear_variance().expand(full) / (2 * eps)).to(value)                # mean zero
-        if not (renormalized and bphz.divergent(rho)):
-            expectation = -bphz.counterterm(rho).expand(full)
-            value = value + scheme.integrate(expectation[None].to(value))
+        counterterm = bphz.counterterm(rho)
+        if counterterm is not None and not (renormalized and bphz.divergent(rho)):
+            value = value + scheme.integrate(-counterterm.expand(full)[None].to(value))
     return value

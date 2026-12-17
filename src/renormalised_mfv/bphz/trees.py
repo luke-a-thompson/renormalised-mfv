@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections import Counter
 from fractions import Fraction
 from functools import lru_cache
-from typing import Iterator, NamedTuple
+from typing import Any, Iterator, Mapping, NamedTuple, Sequence, Union
 
 XI, INT = "xi", "I"
 _AXES = "xyz"
@@ -23,7 +23,7 @@ _AXES = "xyz"
 class Edge(NamedTuple):
     kind: str
     d: tuple = ()
-    child: tuple = ()
+    child: Any = ()                              # a tree; inside a weighted tree, a weighted tree
 
     @property
     def is_field(self) -> bool:
@@ -35,7 +35,7 @@ class Node(NamedTuple):
     edges: tuple = ()
 
 
-def _orders(d) -> tuple:
+def _orders(d: Sequence[int]) -> tuple:
     d = tuple(d)
     while d and not d[-1]:
         d = d[:-1]
@@ -46,11 +46,11 @@ def xi() -> tuple:
     return (Edge(XI),)
 
 
-def field(name: str, d=()) -> tuple:
+def field(name: str, d: Sequence[int] = ()) -> tuple:
     return (Edge(name, _orders(d)),)
 
 
-def integral(tree: tuple, d=()) -> tuple:
+def integral(tree: tuple, d: Sequence[int] = ()) -> tuple:
     return (Edge(INT, _orders(d), tree),)
 
 
@@ -58,7 +58,7 @@ def product(*trees: tuple) -> tuple:
     return tuple(sorted(edge for tree in trees for edge in tree))
 
 
-def walk(tree) -> Iterator[Edge]:
+def walk(tree: Union[tuple, Node]) -> Iterator[Edge]:
     """Every edge of a tree or of a weighted tree, from the root down."""
     for edge in getattr(tree, "edges", tree):
         edge = Edge(*edge)
@@ -67,15 +67,15 @@ def walk(tree) -> Iterator[Edge]:
             yield from walk(edge.child)
 
 
-def noises(tree) -> int:
+def noises(tree: Union[tuple, Node]) -> int:
     return sum(edge.kind == XI for edge in walk(tree))
 
 
-def field_names(tree) -> set:
+def field_names(tree: Union[tuple, Node]) -> set:
     return {edge.kind for edge in walk(tree) if edge.is_field}
 
 
-def has_derivative(tree) -> bool:
+def has_derivative(tree: Union[tuple, Node]) -> bool:
     return any(any(edge.d) for edge in walk(tree))
 
 
@@ -92,7 +92,7 @@ def _edge_name(edge: Edge) -> str:
     return prefix + (f"I[{name(edge.child)}]" if edge.kind == INT else edge.kind)
 
 
-def degree(tree: tuple, degrees) -> Fraction:
+def degree(tree: tuple, degrees: Mapping) -> Fraction:
     """Sum of the edge degrees; ``degrees`` maps XI, INT and every field name to its degree."""
     return sum((Fraction(degrees[kind]) - sum(d) + (degree(child, degrees) if kind == INT else 0)
                 for kind, d, child in tree), Fraction(0))

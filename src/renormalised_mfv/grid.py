@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 from os import PathLike
-from typing import Literal, Optional, Sequence, Tuple, TypedDict, Union, overload
+from typing import Any, Literal, Sequence, TypedDict, Union, overload
 
 import numpy as np
 import torch
@@ -41,7 +41,7 @@ class SolverSpec(TypedDict):
     substeps: int
 
 
-def solver_of(data_path: Union[str, PathLike]) -> SolverSpec:
+def solver_of(data_path: str | PathLike) -> SolverSpec:
     """The solver recorded beside a data file in <file>.solver.json (see renormalised_mfv.mfv.solver)."""
     facts = read_solver(data_path)
     return SolverSpec(solver="hopf-cole" if facts["hopf_cole"] else "stabilised", substeps=facts["substeps"])
@@ -50,38 +50,38 @@ def solver_of(data_path: Union[str, PathLike]) -> SolverSpec:
 # ---------------------------------------------------------------------------------------------------- from_grid
 @overload    # 1D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["white", "kpz"],
-              truncation: int, domain: Optional[float] = None, scale: float, solver: Solver = "nors",
-              substeps: Optional[int] = None, boundary: Boundary = "periodic", ic_boundary: Optional[Boundary] = None,
-              stencil: Optional[Stencil] = None, eps: float = 1.0, kappa: Degree = "1/100",
+              truncation: int, domain: float | None = None, scale: float, solver: Solver = "nors",
+              substeps: int | None = None, boundary: Boundary = "periodic", ic_boundary: Boundary | None = None,
+              stencil: Stencil | None = None, eps: float = 1.0, kappa: Degree = "1/100",
               scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 1D, lattice noise or none
-def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Optional[Literal["lattice"]],
-              scale: float, solver: Solver = "nors", substeps: Optional[int] = None, boundary: Boundary = "periodic",
-              ic_boundary: Optional[Boundary] = None, stencil: Optional[Stencil] = None, eps: float = 1.0,
+def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["lattice"] | None,
+              scale: float, solver: Solver = "nors", substeps: int | None = None, boundary: Boundary = "periodic",
+              ic_boundary: Boundary | None = None, stencil: Stencil | None = None, eps: float = 1.0,
               kappa: Degree = "1/100", scaled_input: bool = False, taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *, noise: Literal["white"],
-              truncation: Union[int, Tuple[int, int]], domain: Union[float, Tuple[float, float], None] = None,
-              scale: float, solver: Solver = "nors", substeps: Optional[int] = None,
-              stencil: Optional[Stencil] = None, eps: float = 1.0, kappa: Degree = "1/100",
+              truncation: int | tuple[int, int], domain: float | tuple[float, float] | None = None,
+              scale: float, solver: Solver = "nors", substeps: int | None = None,
+              stencil: Stencil | None = None, eps: float = 1.0, kappa: Degree = "1/100",
               scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *,
-              noise: Optional[Literal["lattice"]], scale: float, solver: Solver = "nors",
-              substeps: Optional[int] = None, stencil: Optional[Stencil] = None, eps: float = 1.0,
+              noise: Literal["lattice"] | None, scale: float, solver: Solver = "nors",
+              substeps: int | None = None, stencil: Stencil | None = None, eps: float = 1.0,
               kappa: Degree = "1/100", scaled_input: bool = False, taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 3D and up: lattice noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, Z: AxisLike, /, *more: AxisLike,
-              noise: Literal["lattice"], scale: float, solver: Solver = "nors", substeps: Optional[int] = None,
+              noise: Literal["lattice"], scale: float, solver: Solver = "nors", substeps: int | None = None,
               eps: float = 1.0, kappa: Degree = "1/100", scaled_input: bool = False, taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
-def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Optional[NoiseLaw],
-              truncation: Union[int, Tuple[int, int], None] = None,
-              domain: Union[float, Tuple[float, float], None] = None, scale: float, solver: Solver = "nors",
-              substeps: Optional[int] = None, boundary: Boundary = "periodic", ic_boundary: Optional[Boundary] = None,
-              stencil: Optional[Stencil] = None, eps: float = 1.0, kappa: Degree = "1/100",
+def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: NoiseLaw | None,
+              truncation: int | tuple[int, int] | None = None,
+              domain: float | tuple[float, float] | None = None, scale: float, solver: Solver = "nors",
+              substeps: int | None = None, boundary: Boundary = "periodic", ic_boundary: Boundary | None = None,
+              stencil: Stencil | None = None, eps: float = 1.0, kappa: Degree = "1/100",
               scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features:
     """Features of ``trees`` on the grid T × axes, one channel per tree in the given order.
 
@@ -114,8 +114,8 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Opt
     if noise == "lattice":
         scheme = scheme_lattice(T, axes, scale=scale, substeps=substeps or 1, eps=eps)
     else:
-        law = dict(noise=noise, truncation=truncation, domain=domain, scale=scale, solver=solver, substeps=substeps,
-                   stencil=stencil, eps=eps, dtype=dtype)
+        law: dict[str, Any] = dict(noise=noise, truncation=truncation, domain=domain, scale=scale, solver=solver,
+                                   substeps=substeps, stencil=stencil, eps=eps, dtype=dtype)
         if dim == 1:
             scheme = scheme_1d(T, *axes, boundary=boundary, ic_boundary=ic_boundary, **law)
         else:
@@ -130,7 +130,8 @@ def _one_of(name: str, value: object, allowed: Sequence[object]) -> None:
         raise ValueError(f"{name} must be one of {', '.join(map(repr, allowed))}, not {value!r}.")
 
 
-def _check(trees, dim, noise, truncation, domain, solver, substeps, boundary, ic_boundary, stencil) -> None:
+def _check(trees: Sequence[Tree], dim: int, noise: object, truncation: object, domain: object, solver: object,
+           substeps: object, boundary: object, ic_boundary: object, stencil: object) -> None:
     if dim == 0:
         raise TypeError("Give the time axis T and at least one spatial axis.")
     _one_of("noise", noise, _LAWS)

@@ -7,16 +7,12 @@
                          solver="stabilised", substeps=5)
     mfv = features.build(W)                     # [B, T, X, Y, 3], renormalized
 
+The classes of the tree grammar (Convolved, Product, ...) and D(tree, axis) are in renormalised_mfv.symbols.
 Lower levels: renormalised_mfv.mfv (Features and the schemes of from_grid) and renormalised_mfv.bphz (trees as
 tuples, Scheme, exact moments and the BPHZ recursion).
 """
 from .grid import from_grid, solver_of
 from .mfv.features import Features
-from .symbols import D, Convolved, Dx, Dy, Dz, Field, I, Noise, NoisyProduct, Product, Tree, u0, xi
+from .symbols import Dx, Dy, Dz, Field, I, Tree, u0, xi
 
-__all__ = [
-    "from_grid", "Features",
-    "xi", "u0", "I", "D", "Dx", "Dy", "Dz", "Field",
-    "Tree", "Noise", "Convolved", "Product", "NoisyProduct",
-    "solver_of",
-]
+__all__ = ["from_grid", "solver_of", "Features", "Tree", "xi", "u0", "I", "Dx", "Dy", "Dz", "Field"]

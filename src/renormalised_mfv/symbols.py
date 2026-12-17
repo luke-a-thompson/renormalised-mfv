@@ -14,7 +14,7 @@ which operations make sense.
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, List, Sequence, Tuple, TypeVar, Union, overload
+from typing import TYPE_CHECKING, Sequence, TypeVar, Union, overload
 
 from .bphz import trees as _trees
 
@@ -114,7 +114,7 @@ class Field(_Smooth):
 
     __slots__ = ()
 
-    def __init__(self, name: str, d: Tuple[int, ...] = ()) -> None:
+    def __init__(self, name: str, d: tuple[int, ...] = ()) -> None:
         if not isinstance(name, str) or not name or name in (_trees.XI, _trees.INT):
             raise ValueError(f"A field needs a name other than 'xi' and 'I', not {name!r}.")
         super().__init__(_trees.field(name, d))
@@ -176,7 +176,7 @@ def Dz(tree: Differentiable) -> Differentiable:
     return D(tree, 2)
 
 
-def check_trees(trees: Sequence[Tree], dim: int) -> List[Tree]:
+def check_trees(trees: Sequence[Tree], dim: int) -> list[Tree]:
     """``trees`` as a list, after checking that they are distinct trees that fit a grid with ``dim`` spatial axes."""
     trees = list(trees)
     if not trees:

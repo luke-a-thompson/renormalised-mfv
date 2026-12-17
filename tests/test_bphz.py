@@ -14,9 +14,10 @@ from fractions import Fraction
 import numpy as np
 import pytest
 import torch
-
 from bphz_reference import Reference, all_cuts
+
 from renormalised_mfv.bphz import BPHZ, INT, XI, Scheme, cuts, degree, field, integral, noises, product, xi
+
 
 # ---------------------------------------------------------------------- schemes
 def _roll_sum(u, dim):

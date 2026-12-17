@@ -157,7 +157,6 @@ fixed.build(W)                                  # uses U0; `features` itself is 
 | `features.names`, `features.index(tree)` | The channels, and the position of one. |
 | `features.scheme` | The discrete scheme: `T`, `dt`, `shape`, `basis`, `variance`, ... |
 | `features.linear_variance_grid` | `[T, *space]` variance of Ψ = I[ξ] (the Wick constant). |
-| `features.linear_variance` | `[T]`, the same for schemes invariant under translation. |
 | `features.noise_order(tree)` | The number of noises in a channel. |
 | `features.subtracted_expectations()` | `{tree name: array [T, *space]}` the expectation subtracted at each divergent tree met so far. |
 | `features.contraction_constants()` | `{r: [T]}` spatially summed contractions with r ≥ 2 lines. |
