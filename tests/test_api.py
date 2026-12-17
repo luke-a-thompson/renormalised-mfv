@@ -11,8 +11,7 @@ import numpy as np
 import pytest
 import torch
 
-from renormalised_mfv import (NORS, Dx, Field, HopfCole, I, KPZNoise, LatticeNoise, Stabilised, WhiteNoise,
-                              from_grid, solver_of, u0, xi)
+from renormalised_mfv import Dx, Field, I, from_grid, solver_of, u0, xi
 from renormalised_mfv.bphz import INT, XI, field, integral, product
 from renormalised_mfv.bphz import xi as noise_tree
 from renormalised_mfv.mfv import Features
@@ -82,7 +81,8 @@ def test_invalid_trees_say_why(expression, message):
 # ---------------------------------------------------------------------------------------------------- from_grid
 def test_phi42_matches_the_hand_built_graph():
     T, X = np.linspace(0, 0.5, 21), np.linspace(0, 1, 17)
-    typed = from_grid([psi, psi**2, I(psi**2)], T, X, X, noise=WhiteNoise(5), scale=1.0, solver=Stabilised(3))
+    typed = from_grid([psi, psi**2, I(psi**2)], T, X, X, noise="white", truncation=5, scale=1.0,
+                      solver="stabilised", substeps=3)
     hand_trees = {
         "I[xi]": lambda d: integral(noise_tree(d), (0,) * d),
         "I[xi]^2": lambda d: product(*(integral(noise_tree(d), (0,) * d),) * 2),
@@ -111,9 +111,9 @@ def test_kpz_matches_the_hand_built_graph():
         "I[(Dx I[xi])^2]": lambda d: integral(product(*(integral(noise_tree(d), d1),) * 2), (0,)),
         "I[Dx I[xi] * Dx u0]": lambda d: integral(product(integral(noise_tree(d), d1), field("u0", d1)), (0,)),
         "I[(Dx u0)^2]": lambda d: integral(product(field("u0", d1), field("u0", d1)), (0,))}
-    for solver, method in ((NORS(), {"method": "nors"}), (Stabilised(2), {"method": "stabilised", "substeps": 2})):
-        typed = from_grid(trees, T, X, noise=KPZNoise(16), scale=0.1, solver=solver, stencil="centred",
-                          kappa=0)
+    for solver, method in (({"solver": "nors"}, {"method": "nors"}),
+                           ({"solver": "stabilised", "substeps": 2}, {"method": "stabilised", "substeps": 2})):
+        typed = from_grid(trees, T, X, noise="kpz", truncation=16, scale=0.1, stencil="centred", kappa=0, **solver)
         hand = Features.from_grid(HandGraph(hand_trees, Fraction(-3, 2), derivative_mode=2), T, X,
                                   noise_truncation=16, noise_law="kpz", noise_scale=0.1, boundary="P",
                                   ic_boundary="P", **method)
@@ -126,7 +126,7 @@ def test_kpz_matches_the_hand_built_graph():
 
 def test_raw_features_without_a_noise_law():
     T, X = np.linspace(0, 0.1, 11), np.linspace(0, 1, 9)
-    features = from_grid([psi, psi**2], T, X, noise=None, scale=0.1, boundary="D", dtype=torch.float32)
+    features = from_grid([psi, psi**2], T, X, noise=None, scale=0.1, boundary="dirichlet", dtype=torch.float32)
     assert features.build(torch.zeros(2, 11, 9), renormalized=False).shape == (2, 11, 9, 2)
     with pytest.raises(ValueError, match="noise law"):
         features.build(torch.zeros(2, 11, 9))
@@ -136,21 +136,29 @@ def test_raw_features_without_a_noise_law():
     (lambda T, X: from_grid([], T, X, noise=None, scale=1.0), "at least one tree"),
     (lambda T, X: from_grid(["I[xi]"], T, X, noise=None, scale=1.0), "not a tree"),
     (lambda T, X: from_grid([psi, I(xi)], T, X, noise=None, scale=1.0), "same tree"),
-    (lambda T, X: from_grid([Dx(psi)], T, X, X, X, noise=LatticeNoise(),
-                            scale=1.0), "no derivative stencil"),
-    (lambda T, X: from_grid([psi], T, X, X, noise=KPZNoise(4), scale=1.0), "1D only"),
-    (lambda T, X: from_grid([psi], T, X, X, X, noise=WhiteNoise(4), scale=1.0), "use LatticeNoise"),
-    (lambda T, X: from_grid([psi], T, X, X, X, noise=None, scale=1.0), "needs noise=LatticeNoise"),
-    (lambda T, X: from_grid([psi], T, X, X, noise=WhiteNoise(4), scale=1.0, solver=HopfCole(2)), "1D grid"),
-    (lambda T, X: from_grid([psi], T, X, X, noise=WhiteNoise(4), scale=1.0, boundary="D"), "periodic"),
-    (lambda T, X: from_grid([psi], T, X, noise=WhiteNoise((4, 4)), scale=1.0), "one integer"),
-    (lambda T, X: from_grid([psi], T, X, noise=WhiteNoise(4), scale=1.0, solver=Stabilised(2),
-                            boundary="P", ic_boundary="D"), "one boundary"),
-    (lambda T, X: from_grid([I(xi * Field("v"))], T, X, noise=WhiteNoise(4), scale=1.0).build(
+    (lambda T, X: from_grid([Dx(psi)], T, X, X, X, noise="lattice", scale=1.0), "no derivative stencil"),
+    (lambda T, X: from_grid([psi], T, X, X, noise="kpz", truncation=4, scale=1.0), "1D only"),
+    (lambda T, X: from_grid([psi], T, X, X, X, noise="white", truncation=4, scale=1.0), "use 'lattice'"),
+    (lambda T, X: from_grid([psi], T, X, X, X, noise=None, scale=1.0), "needs noise='lattice'"),
+    (lambda T, X: from_grid([psi], T, X, noise="gaussian", scale=1.0), "noise must be one of"),
+    (lambda T, X: from_grid([psi], T, X, noise="white", scale=1.0), "needs truncation"),
+    (lambda T, X: from_grid([psi], T, X, noise="lattice", truncation=4, scale=1.0), "not noise='lattice'"),
+    (lambda T, X: from_grid([psi], T, X, noise="white", truncation=(4, 4), scale=1.0), "one integer"),
+    (lambda T, X: from_grid([psi], T, X, X, noise="white", truncation=4, scale=1.0, solver="hopf-cole",
+                            substeps=2), "1D grid"),
+    (lambda T, X: from_grid([psi], T, X, noise="white", truncation=4, scale=1.0, solver="stabilised"),
+     "needs substeps"),
+    (lambda T, X: from_grid([psi], T, X, noise="white", truncation=4, scale=1.0, solver="stabilised",
+                            substeps=0), "positive integer"),
+    (lambda T, X: from_grid([psi], T, X, noise="white", truncation=4, scale=1.0, substeps=2), "not 'nors'"),
+    (lambda T, X: from_grid([psi], T, X, X, noise="white", truncation=4, scale=1.0, boundary="dirichlet"),
+     "periodic"),
+    (lambda T, X: from_grid([psi], T, X, noise=None, scale=1.0, boundary="D"), "boundary must be one of"),
+    (lambda T, X: from_grid([psi], T, X, noise="white", truncation=4, scale=1.0, solver="stabilised",
+                            substeps=2, ic_boundary="dirichlet"), "one boundary"),
+    (lambda T, X: from_grid([I(xi * Field("v"))], T, X, noise="white", truncation=4, scale=1.0).build(
         torch.zeros(1, 11, 9)), "Missing the paths"),
-    (lambda T, X: from_grid([psi], T, X, noise=WhiteNoise(4), scale=1.0,
-                            stencil="forward"), "stencil"),
-    (lambda T, X: Stabilised(0), "positive integer"),
+    (lambda T, X: from_grid([psi], T, X, noise=None, scale=1.0, stencil="forward"), "stencil"),
 ])
 def test_invalid_settings_say_why(call, message):
     with pytest.raises((TypeError, ValueError), match=message):
@@ -160,16 +168,17 @@ def test_invalid_settings_say_why(call, message):
 def test_derivative_beyond_the_grid():
     from renormalised_mfv import Dy
     with pytest.raises(ValueError, match="axis y, but the grid has 1 spatial axis"):
-        from_grid([Dy(psi)], np.linspace(0, 0.1, 11), np.linspace(0, 1, 9), noise=WhiteNoise(4), scale=1.0)
+        from_grid([Dy(psi)], np.linspace(0, 0.1, 11), np.linspace(0, 1, 9), noise="white", truncation=4,
+                  scale=1.0)
 
 
 def test_solver_of(tmp_path):
     data = tmp_path / "data.mat"
     data.write_bytes(b"")
     Path(f"{data}.solver.json").write_text(json.dumps({"substeps": 5, "hopf_cole": False}))
-    assert solver_of(data) == Stabilised(5)
+    assert solver_of(data) == {"solver": "stabilised", "substeps": 5}
     Path(f"{data}.solver.json").write_text(json.dumps({"substeps": 1, "hopf_cole": True}))
-    assert solver_of(data) == HopfCole(1)
+    assert solver_of(data) == {"solver": "hopf-cole", "substeps": 1}
 
 
 # ---------------------------------------------------------------------------------------------------- type checkers

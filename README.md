@@ -24,14 +24,14 @@ An MFV is a list of trees. Write them, bind them to a grid, and evaluate them on
 import numpy as np
 import torch
 
-from renormalised_mfv import I, Stabilised, WhiteNoise, from_grid, xi
+from renormalised_mfv import I, from_grid, xi
 
 psi = I(xi)                                     # the solution of the heat equation driven by the noise
 trees = [psi, psi**2, I(psi**2)]                # one channel per tree
 
 T = np.linspace(0, 0.5, 51)
 X = Y = np.linspace(0, 1, 33)
-features = from_grid(trees, T, X, Y, noise=WhiteNoise(9), scale=1.0, solver=Stabilised(5))
+features = from_grid(trees, T, X, Y, noise="white", truncation=9, scale=1.0, solver="stabilised", substeps=5)
 
 # Cumulative noise W [B, T, X, Y] with W[:, 0] = 0, drawn here from the law the scheme declares.
 bx, by = features.scheme.basis
@@ -61,9 +61,17 @@ average only when W follows the law the scheme declares.
 
 ```python
 psi = I(xi)
-kpz = [psi, u0, I(psi), I(u0), I(Dx(psi)**2), I(Dx(psi) * Dx(u0)), I(Dx(u0)**2)]
-phi4 = [psi, I(psi**2), I(psi**3)]
-multiplicative = [psi, xi * psi, I(xi * psi)]
+
+PHI43 = [psi, psi**2, psi**3, I(psi**3), I(psi**2) * psi]
+RD = [psi, u0, I(psi), I(psi**2), I(psi**3)]
+KPZ = [psi, I(Dx(psi)**2)]
+PAM = [psi, xi * psi, I(xi * psi)]
+
+from_grid(PHI43, T, X, Y, Z, noise="lattice", scale=1.0, solver="stabilised", substeps=5)
+from_grid(RD, T, X, noise="white", truncation=16, scale=0.1, boundary="dirichlet", kappa=0)
+from_grid(KPZ, T, X, noise="kpz", truncation=16, scale=0.1, solver="hopf-cole", substeps=1, stencil="centred",
+          kappa=0)
+from_grid(PAM, T, X, noise="white", truncation=16, scale=0.1, kappa=0)
 ```
 
 Each tree is named by `str(tree)`, e.g. `I[(Dx I[xi])^2]`; `features.names` lists the channels and
@@ -81,21 +89,25 @@ Dx(psi**2)       # TypeError: Dx(I[xi]^2): only I(...) and fields can be differe
 ## `from_grid`
 
 ```python
-from_grid(trees, T, X, noise=..., scale=..., solver=NORS(), boundary="P", ic_boundary=None,
-          stencil=None, eps=1.0, kappa="1/100", scaled_input=False, taylor="raise", dtype=torch.float64)
-from_grid(trees, T, X, Y, noise=..., scale=..., solver=NORS(), stencil=None, ...)
-from_grid(trees, T, X, Y, Z, noise=LatticeNoise(), scale=..., ...)
+from_grid(trees, T, X, noise=..., truncation=..., domain=None, scale=..., solver="nors", substeps=None,
+          boundary="periodic", ic_boundary=None, stencil=None, eps=1.0, kappa="1/100", scaled_input=False,
+          taylor="raise", dtype=torch.float64)
+from_grid(trees, T, X, Y, noise=..., truncation=..., scale=..., solver="nors", stencil=None, ...)
+from_grid(trees, T, X, Y, Z, noise="lattice", scale=..., ...)
 ```
 
 The number of axes sets the dimension. `T` and the spatial axes are uniform 1D arrays.
 
 | Argument | Choices |
 |---|---|
-| `noise` | `WhiteNoise(J)` (1D, 2D), `KPZNoise(J)` (1D), `LatticeNoise()` (any dimension), or `None` for raw features only. `J` is the generator's truncation: J + 1 modes in 1D, J per axis in 2D. Add `domain=` when the grid is a spatial subsample of the generator's domain. |
+| `noise` | The law of the noise, which the counterterms are computed from: it must match the data generator. `"white"` (1D, 2D): sin/cos noise, as `WN_space_time`. `"kpz"` (1D): the same with the mollifier weights of `WN_space_time_KPZ`. `"lattice"` (any dimension): one independent value per grid cell. `None`: raw features only. |
+| `truncation` | `"white"` and `"kpz"` only, required: the generator's J, J + 1 modes in 1D, J per axis in 2D (an int or a pair). |
+| `domain` | `"white"` and `"kpz"` only: the generator's domain length when the grid is a spatial subsample of it. |
 | `scale` | The noise amplitude σ: rates are σ (W_n − W_{n−1}) / dt. |
-| `solver` | `NORS()`: the discretization of the published NORS runs. `Stabilised(k)`: follow the data's solver, k implicit steps between stored times. `HopfCole(k)` (1D): as `Stabilised`, for log-transformed data. `solver_of("data.mat")` reads it from `data.mat.solver.json`. |
-| `boundary` | 1D only: `"P"`, `"D"` or `"N"`. 2D and lattice grids are periodic. |
-| `ic_boundary` | 1D only: boundary for the heat flow of `u0`; by default `boundary`. |
+| `solver` | `"nors"`: the discretization of the published NORS runs. `"stabilised"`: follow the data's solver. `"hopf-cole"` (1D): as `"stabilised"`, for log-transformed data. |
+| `substeps` | `"stabilised"` and `"hopf-cole"` only, required: implicit steps between stored times. `**solver_of("data.mat")` gives `solver` and `substeps` from `data.mat.solver.json`. |
+| `boundary` | 1D only: `"periodic"`, `"dirichlet"` or `"neumann"`. 2D and lattice grids are periodic. |
+| `ic_boundary` | 1D, `"nors"` only: boundary for the heat flow of `u0`; by default `boundary`. |
 | `stencil` | Derivative stencil: `None` (1D backward, 2D centred), or `"backward"` / `"centred"`, the NORS stencils for grids that store both endpoints. |
 | `eps` | Diffusion coefficient. |
 | `kappa` | Noise degree is −(d+2)/2 − κ. κ > 0 gives counterterms to logarithmically divergent trees (degree 0). `kappa=0` reproduces the 1D NORS graphs. |
@@ -103,8 +115,9 @@ The number of axes sets the dimension. `T` and the spatial axes are uniform 1D a
 | `taylor` | `"raise"` refuses counterterms that need derivative counterterms; `"ignore"` keeps the leading one. |
 | `dtype` | `torch.float64`; `float32` only without a noise law (cast results with `output_dtype` instead). |
 
-Which noise and solver are allowed in which dimension is part of the type, so `KPZNoise` on a 2D grid or
-`HopfCole` in 2D are type errors as well as runtime errors.
+The overloads follow the dimension and the noise, so `noise="kpz"` in 2D, a missing `truncation`, a `truncation`
+for `"lattice"` or a `boundary` in 2D are type errors. Every misuse is also a runtime error that says what to
+change, including the ones only known at run time: `substeps` with `"nors"`, `"hopf-cole"` in 2D.
 
 To write the solver file once per data file:
 
@@ -112,7 +125,7 @@ To write the solver file once per data file:
 from renormalised_mfv import solver_of
 from renormalised_mfv.mfv.solver import write_solver
 write_solver("data.mat", substeps=5)            # or: python -m renormalised_mfv.mfv.solver data.mat 5
-features = from_grid(trees, T, X, noise=WhiteNoise(16), scale=0.1, solver=solver_of("data.mat"))
+features = from_grid(trees, T, X, noise="white", truncation=16, scale=0.1, **solver_of("data.mat"))
 ```
 
 ## Evaluating
