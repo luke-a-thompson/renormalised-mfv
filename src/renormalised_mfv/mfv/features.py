@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from ..bphz import BPHZ, INT, XI, EvaluationPlan, Scheme, field_names, name, noises
+from ..bphz import BPHZ, INT, XI, EvaluationPlan, Scheme, field_names, name
 from ..symbols import Tree, check_trees
 from .product_rule import gradient_factors, gradient_product
 
@@ -37,7 +37,7 @@ class Features:
         if dtype not in (torch.float32, torch.float64):
             raise ValueError("Features require torch.float32 or torch.float64.")
         if dtype != torch.float64 and scheme.variance is not None:
-            raise ValueError("Use float64 with a noise law. Cast after evaluation with output_dtype.")
+            raise ValueError("Use float64 with a noise law. Cast the result.")
         trees = check_trees(trees, scheme.dim)
         self.scheme, self.scale, self.eps, self.dtype = scheme, float(scale), eps, dtype
         self.names = tuple(str(tree) for tree in trees)
@@ -132,7 +132,7 @@ class Features:
         return torch.stack([values[channel].expand(shape) for channel in range(len(self.names))], dim=-1)
 
     def build_batches(self, W: Any, U0: Any = None, *, batch_size: int = 100, device: torch.device | str = "cpu",
-                      output_dtype: torch.dtype | None = None, renormalized: bool = True,
+                      renormalized: bool = True,
                       fields: Mapping[str, Any] | None = None) -> Tensor:
         """``build`` in chunks of ``batch_size`` samples on ``device``, without gradients; the result is on the
         CPU. U0 [N, *shape] and fields [N, T, *shape] are per sample, anything smaller is shared."""
@@ -143,7 +143,7 @@ class Features:
         def chunk(value: Any, part: slice, ndim: int) -> Any:
             return value[part] if value is not None and np.ndim(value) == ndim and len(value) == samples else value
 
-        result = torch.empty((samples,) + grid + (len(self.names),), dtype=output_dtype or self.dtype)
+        result = torch.empty((samples,) + grid + (len(self.names),), dtype=self.dtype)
         with torch.no_grad():
             for first in range(0, samples, batch_size):
                 part = slice(first, first + batch_size)
@@ -154,7 +154,7 @@ class Features:
 
     def build_from_increments(self, increments: Iterable[Any], U0: Any = None, *, batch: int, save_every: int = 1,
                               device: torch.device | str = "cpu", arms: Sequence[str] = ("raw", "renormalized"),
-                              output_dtype: torch.dtype | None = None) -> tuple[dict[str, Tensor], Tensor]:
+                              ) -> tuple[dict[str, Tensor], Tensor]:
         """Stream T-1 noise increments [B, *shape], keeping every ``save_every``-th time slice.
 
         Returns ({arm: [B, saved, *shape, C]}, cumulative noise [B, saved, *shape]). Only the integrals of the
@@ -175,7 +175,7 @@ class Features:
         states: dict = {arm: {} for arm in plans}
         shape = (batch,) + scheme.shape
         saved = (batch, 1 + (scheme.T - 1) // save_every) + scheme.shape
-        outputs = {arm: torch.empty(saved + (len(self.names),), device=device, dtype=output_dtype or self.dtype)
+        outputs = {arm: torch.empty(saved + (len(self.names),), device=device, dtype=self.dtype)
                    for arm in plans}
         noise = torch.empty(saved, device=device, dtype=self.dtype)
         zero = torch.zeros(shape, device=device, dtype=self.dtype)
@@ -216,10 +216,6 @@ class Features:
         if str(channel) not in self.names:
             raise KeyError(f"{channel} is not a channel; the channels are {', '.join(self.names)}.")
         return self.names.index(str(channel))
-
-    def noise_order(self, channel: Tree | str) -> int:
-        """The number of noises in a channel, given as a tree or its name."""
-        return noises(self.trees[self.index(channel)])
 
     @property
     def linear_variance_grid(self) -> Tensor:

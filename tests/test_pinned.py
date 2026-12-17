@@ -34,7 +34,7 @@ CASES = {
         noise="white", truncation=4, scale=0.7, solver="stabilised", substeps=2, boundary="dirichlet")),
     "1d-hopf-cole": (KPZ, (X1,), dict(
         noise="kpz", truncation=4, scale=0.7, solver="hopf-cole", substeps=2, stencil="centred")),
-    "1d-lattice": (PHI4, (X3,), dict(noise="lattice", scale=0.7, scaled_input=True)),
+    "1d-lattice": (PHI4, (X3,), dict(noise="lattice", scale=0.7)),
     "2d-nors-white": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (X2, X2), dict(
         noise="white", truncation=(2, 3), scale=0.7)),
     "2d-nors-endpoint-stencil": ([psi, Dx(psi)**2, I(Dy(psi)**2)], (X2, X2), dict(
@@ -64,6 +64,8 @@ def setup(name):
     features = from_grid(trees, T, *axes, **options)
     W, U0, v = inputs(features)
     fields = {"v": v} if "v" in features.fields else None
+    if name == "1d-lattice":                         # pinned when its input carried the noise amplitude
+        W = W / options["scale"]
     if name == "2d-field-in-counterterm":            # E[xi I[xi u0]] depends on u0
         features, U0 = features.condition_on(U0), None
     return features, W, U0, fields
@@ -130,7 +132,6 @@ def test_build_batches_equals_build(name):
                                   "2d-nors-white", "2d-stabilised-white", "3d-lattice"])
 def test_streaming_equals_build(name):
     features, W, U0, _ = setup(name)
-    scaled = CASES[name][2].get("scaled_input", False)
     # build takes cumulative noise; the stream takes its increments, one per step
     increments = list(torch.diff(W, dim=1).unbind(1))
     outputs, noise = features.build_from_increments(increments, U0, batch=len(W), save_every=1)
@@ -138,7 +139,7 @@ def test_streaming_equals_build(name):
     for arm in (True, False):
         whole = features.build(W, U0, renormalized=arm)
         found = outputs["renormalized" if arm else "raw"]
-        assert torch.allclose(found, whole, rtol=1e-9, atol=1e-9 * float(whole.abs().max())), (arm, scaled)
+        assert torch.allclose(found, whole, rtol=1e-9, atol=1e-9 * float(whole.abs().max())), arm
     thinned, _ = features.build_from_increments(increments, U0, batch=len(W), save_every=5, arms=("raw",))
     assert torch.equal(thinned["raw"], outputs["raw"][:, ::5])
 

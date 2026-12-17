@@ -54,36 +54,36 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Lite
               truncation: int, domain: float | None = None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
               stencil: Stencil | None = None, eps: float = 1.0,
-              scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
+              taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 1D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["lattice"] | None,
               scale: float, solver: Solver = "nors", substeps: int | None = None, boundary: Boundary = "periodic",
               stencil: Stencil | None = None, eps: float = 1.0,
-              scaled_input: bool = False, taylor: Taylor = "raise",
+              taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *, noise: Literal["white"],
               truncation: int | tuple[int, int], domain: float | tuple[float, float] | None = None,
               scale: float, solver: Solver = "nors", substeps: int | None = None,
               stencil: Stencil | None = None, eps: float = 1.0,
-              scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
+              taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *,
               noise: Literal["lattice"] | None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, stencil: Stencil | None = None, eps: float = 1.0,
-              scaled_input: bool = False, taylor: Taylor = "raise",
+              taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 3D and up: lattice noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, Z: AxisLike, /, *more: AxisLike,
               noise: Literal["lattice"], scale: float, solver: Solver = "nors", substeps: int | None = None,
-              eps: float = 1.0, scaled_input: bool = False, taylor: Taylor = "raise",
+              eps: float = 1.0, taylor: Taylor = "raise",
               dtype: torch.dtype = torch.float64) -> Features: ...
 def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: NoiseLaw | None,
               truncation: int | tuple[int, int] | None = None,
               domain: float | tuple[float, float] | None = None, scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
               stencil: Stencil | None = None, eps: float = 1.0,
-              scaled_input: bool = False, taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features:
+              taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features:
     """Features of ``trees`` on the grid T × axes, one channel per tree in the given order.
 
     noise         the law of the noise: "white" (1D, 2D) or "kpz" (1D), sin/cos noise as the generators'
@@ -102,9 +102,8 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
                   distinct periodic points), "backward" or "centred" for the NORS endpoint stencils of grids that
                   store both endpoints.
     eps           diffusion coefficient.
-    scaled_input  W already carries σ.
     taylor        "raise" refuses counterterms that would need derivative counterterms; "ignore" keeps the leading one.
-    dtype         float64, or float32 without a noise law (cast with build_batches(output_dtype=...) otherwise).
+    dtype         float64, or float32 without a noise law (cast the result otherwise).
     """
     dim = len(axes)
     trees = check_trees(trees, dim)
@@ -119,7 +118,7 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
         else:
             scheme = scheme_2d(T, *axes, **law)
     return Features(trees, scheme, noise_degree=Fraction(-(dim + 2), 2) - KAPPA,
-                    scale=1.0 if scaled_input else scale, taylor=taylor, product_rule=solver == "hopf-cole", eps=eps,
+                    scale=scale, taylor=taylor, product_rule=solver == "hopf-cole", eps=eps,
                     dtype=dtype)
 
 

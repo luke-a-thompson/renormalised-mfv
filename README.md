@@ -89,7 +89,7 @@ Dx(psi**2)       # TypeError: Dx(I[xi]^2): only I(...) and fields can be differe
 
 ```python
 from_grid(trees, T, X, noise=..., truncation=..., domain=None, scale=..., solver="nors", substeps=None,
-          boundary="periodic", stencil=None, eps=1.0, scaled_input=False,
+          boundary="periodic", stencil=None, eps=1.0,
           taylor="raise", dtype=torch.float64)
 from_grid(trees, T, X, Y, noise=..., truncation=..., scale=..., solver="nors", stencil=None, ...)
 from_grid(trees, T, X, Y, Z, noise="lattice", scale=..., ...)
@@ -108,9 +108,8 @@ The number of axes sets the dimension. `T` and the spatial axes are uniform 1D a
 | `boundary` | 1D only: `"periodic"`, `"dirichlet"` or `"neumann"`. 2D and lattice grids are periodic. |
 | `stencil` | Derivative stencil: `None` (1D backward, 2D centred), or `"backward"` / `"centred"`, the NORS stencils for grids that store both endpoints. |
 | `eps` | Diffusion coefficient. |
-| `scaled_input` | `True` when W already includes σ. |
 | `taylor` | `"raise"` refuses counterterms that need derivative counterterms; `"ignore"` keeps the leading one. |
-| `dtype` | `torch.float64`; `float32` only without a noise law (cast results with `output_dtype` instead). |
+| `dtype` | `torch.float64`; `float32` only without a noise law (cast the result instead). |
 
 The overloads follow the dimension and the noise, so `noise="kpz"` in 2D, a missing `truncation`, a `truncation`
 for `"lattice"` or a `boundary` in 2D are type errors. Every misuse is also a runtime error that says what to
@@ -134,7 +133,7 @@ with channels in the order of the trees.
 | Method | Use |
 |---|---|
 | `build(W, U0=None, *, renormalized=True, fields=None)` | One batch, on W's device, differentiable. |
-| `build_batches(W, U0=None, *, batch_size=100, device="cpu", output_dtype=None, ...)` | Many samples, no gradients: chunks on `device`, result on CPU. |
+| `build_batches(W, U0=None, *, batch_size=100, device="cpu", ...)` | Many samples, no gradients: chunks on `device`, result on CPU. |
 | `build_from_increments(increments, U0=None, *, batch, save_every=1, device="cpu", arms=("raw", "renormalized"))` | Streams T − 1 increments `[batch, *space]` for long paths; keeps every `save_every`-th frame. Returns `({arm: values}, W)`. |
 
 Most counterterms are numbers that do not involve the fields. When one does (the expectation of a tree with `u0`
@@ -154,7 +153,6 @@ fixed.build(W)                                  # uses U0; `features` itself is 
 | `features.names`, `features.index(tree)` | The channels, and the position of one. |
 | `features.scheme` | The discrete scheme: `T`, `dt`, `shape`, `basis`, `variance`, ... |
 | `features.linear_variance_grid` | `[T, *space]` variance of Ψ = I[ξ] (the Wick constant). |
-| `features.noise_order(tree)` | The number of noises in a channel. |
 | `features.subtracted_expectations()` | `{tree name: array [T, *space]}` the expectation subtracted at each divergent tree met so far. |
 
 ## Lower level

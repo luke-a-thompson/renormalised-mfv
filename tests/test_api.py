@@ -78,7 +78,6 @@ def test_phi42():
                          solver="stabilised", substeps=3)
     assert features.names == ("I[xi]", "I[xi]^2", "I[I[xi]^2]")
     assert features.index(psi**2) == features.index("I[xi]^2") == 1
-    assert [features.noise_order(tree) for tree in features.names] == [1, 2, 2]
     sample = features.build(cumulative(features, 400, seed=1))[:, -1, ..., features.index(psi**2)]
     assert abs(float(sample.mean())) < 0.1 * float(features.linear_variance_grid[-1].mean())
     assert sorted(features.subtracted_expectations()) == ["I[xi]^2"]
