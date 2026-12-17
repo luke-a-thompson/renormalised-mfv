@@ -204,15 +204,12 @@ def test_a_repeated_endpoint_is_refused():
     with pytest.raises(ValueError, match="the last point repeats the first"):
         features.build_batches(repeated.numpy().astype(np.float32))
     features.build(repeated, renormalized=False)         # raw features do not depend on the noise law
-    declared = from_grid([psi, psi**2], TIMES, closed, noise="white", truncation=4, scale=1.0, period=1.0)
-    declared.build(repeated)                             # a solver that wraps over all stored points
 
 
-@pytest.mark.parametrize("options", [dict(truncation=4, period=2.0), dict(truncation=2)])
-def test_noise_of_another_law_is_refused(options):
+def test_noise_of_another_law_is_refused():
     W = cumulative(from_grid([psi], TIMES, RING, noise="white", truncation=4, scale=1.0), 3)
-    features = from_grid([psi, psi**2], TIMES, RING, noise="white", scale=1.0, **options)
-    with pytest.raises(ValueError, match="truncation and period must be those of the data generator"):
+    features = from_grid([psi, psi**2], TIMES, RING, noise="white", truncation=2, scale=1.0)
+    with pytest.raises(ValueError, match="the grid and truncation must be those of the data generator"):
         features.build(W)
 
 

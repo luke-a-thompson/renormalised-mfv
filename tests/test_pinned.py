@@ -17,7 +17,6 @@ T = np.linspace(0, 0.05, 6)
 # periodic grids are rings of distinct points; Dirichlet and Neumann grids store both endpoints
 X1, X2, X3 = (np.linspace(0, 1, n, endpoint=False) for n in (8, 6, 4))
 CLOSED = np.linspace(0, 1, 9)
-REPEATED = np.linspace(0, 1, 7)      # a 2D solver that wraps over all stored points of a grid with both endpoints
 RD = [psi, u0, psi**2, I(psi), I(psi**2), I(psi**3)]
 KPZ = [psi, u0, I(Dx(psi)**2), I(Dx(psi) * Dx(u0)), I(Dx(u0)**2)]
 PAM = [psi, xi * psi, I(xi * psi), I(psi**2) * psi]
@@ -29,7 +28,7 @@ CASES = {
     "1d-nors-kpz-centred": (KPZ, (X1,), dict(noise="kpz", truncation=4, scale=0.7, stencil="centred")),
     "1d-nors-dirichlet": (RD + [Dx(psi) * Dx(u0)], (CLOSED,), dict(
         noise="white", truncation=4, scale=0.7, boundary="dirichlet")),
-    "1d-nors-longer-period": (PAM, (X1,), dict(noise="white", truncation=4, scale=0.7, period=2.0)),
+    "1d-nors-pam": (PAM, (X1,), dict(noise="white", truncation=4, scale=0.7)),
     "1d-nors-raw": (RD, (CLOSED,), dict(noise=None, scale=0.7, boundary="neumann")),
     "1d-stabilised-white": (RD + [Dx(psi)**2], (X1,), dict(
         noise="white", truncation=4, scale=0.7, solver="stabilised", substeps=3)),
@@ -44,8 +43,6 @@ CASES = {
         noise="white", truncation=2, scale=0.7, stencil="backward")),
     "2d-stabilised-white": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (X2, X2), dict(
         noise="white", truncation=2, scale=0.7, solver="stabilised", substeps=2, eps=0.5)),
-    "2d-stabilised-repeated-endpoint": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (REPEATED, REPEATED), dict(
-        noise="white", truncation=2, scale=0.7, solver="stabilised", substeps=2, period=1.0)),
     "2d-field-in-counterterm": ([xi * I(xi * u0), xi * psi * u0, psi * Field("v")], (X2, X2), dict(
         noise="white", truncation=2, scale=0.7, taylor="ignore")),
     "3d-lattice": (PHI4, (X3, X3, X3), dict(noise="lattice", scale=0.7, solver="stabilised", substeps=2)),

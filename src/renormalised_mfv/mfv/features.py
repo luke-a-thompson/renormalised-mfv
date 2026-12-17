@@ -77,11 +77,10 @@ class Features:
                 sample.select(axis + 2, 0), sample.select(axis + 2, -1))]
             hint = "" if not repeated else (
                 f" Along spatial axis {repeated[0]} the last point repeats the first: a periodic grid holds each "
-                "point once, so drop the last point of that axis from the grid, W and U0; or, if the solver of "
-                "the data wraps over all stored points, give the period of the generator's noise.")
+                "point once, so drop the last point of that axis from the grid, W and U0.")
             raise ValueError(
                 f"W is not in the span of the noise that this scheme declares (relative residual {residual:.1e}): "
-                f"truncation and period must be those of the data generator.{hint}")
+                f"the grid and truncation must be those of the data generator.{hint}")
         self._law_checked = True
 
     def _tensor(self, value: Any, device: torch.device | str | None = None) -> Tensor:

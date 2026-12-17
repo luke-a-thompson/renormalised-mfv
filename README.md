@@ -83,7 +83,6 @@ both endpoints.
 | `solver` | `"nors"` (default): the discretization of the NORS feature layers. `"stabilised"`: the data's solver. `"hopf-cole"` (1D): as `"stabilised"`, for log-transformed data. |
 | `substeps` | `"stabilised"` and `"hopf-cole"`, required: implicit steps between stored times. |
 | `boundary` | 1D: `"periodic"` (default), `"dirichlet"` or `"neumann"`. 2D and lattice grids are periodic. |
-| `period` | `"white"` and `"kpz"`: the period of the generator's noise when it is not that of the grid, for example when the generator built its noise on a grid with both endpoints but its solver wraps over all of them. |
 | `stencil` | Derivative stencil: `"backward"` (1D default) or `"centred"` (2D default). |
 | `eps` | Diffusion coefficient, 1 by default. |
 | `taylor` | `"raise"` (default) refuses counterterms that need derivative counterterms; `"ignore"` keeps the leading one. |

@@ -137,24 +137,13 @@ def _axes(*grids: Any, dtype: torch.dtype) -> tuple[list[Tensor], list[float]]:
 
 
 # ---------------------------------------------------------------------------------------------------- schemes
-def _periods(period: Any, grids: Sequence[Tensor], spacing: Sequence[float], ring: bool) -> tuple[float, ...]:
-    """The period of the noise along each axis: by default that of the grid, points × spacing on a ring and the
-    extent of a grid that stores both endpoints."""
-    if period is None:
-        return tuple(len(g) * dx if ring else float(g[-1] - g[0]) for g, dx in zip(grids, spacing))
-    periods = (float(period),) * len(grids) if isinstance(period, (int, float)) else tuple(map(float, period))
-    if len(periods) != len(grids):
-        raise ValueError("Expected one period, or one per spatial axis.")
-    return periods
-
-
-def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = None, period: float | None = None,
-              scale: float, solver: str, substeps: int | None = None, boundary: str = "periodic",
-              stencil: str | None = None, eps: float = 1.0, dtype: torch.dtype = torch.float64) -> Scheme:
+def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = None, scale: float, solver: str,
+              substeps: int | None = None, boundary: str = "periodic", stencil: str | None = None,
+              eps: float = 1.0, dtype: torch.dtype = torch.float64) -> Scheme:
     """Implicit heat steps in 1D. A "periodic" X holds the distinct points of a ring; a "dirichlet" or "neumann"
     X stores both endpoints.
 
-    ``noise`` "white" or "kpz": truncation + 1 sin/cos modes of period ``period`` (by default that of the grid);
+    ``noise`` "white" or "kpz": truncation + 1 sin/cos modes with the period of the grid;
     None: no noise law. ``stencil``: "backward" (also None) or "centred"."""
     (T, X), (dt, dx) = _axes(T, X, dtype=dtype)
     source, steps, centred = "right_in" if solver == "nors" else "left", _steps(solver, substeps), stencil == "centred"
@@ -173,21 +162,21 @@ def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = Non
     if noise is not None:
         if truncation is None:
             raise ValueError(f"noise={noise!r} needs truncation.")
-        (length,) = _periods(period, [X], [dx], ring)
+        length = len(X) * dx if ring else float(X[-1] - X[0])     # the period of the noise
         law = {"basis": [sincos_basis(X.numpy(), truncation + 1, length, mollified=noise == "kpz")],
                "variance": _rate_variance(len(T), dt, scale, source)}
     return Scheme(times=len(T), dt=dt, shape=(len(X),), source=source, derivative=derivative, **heat, **law)
 
 
 def scheme_2d(T: Any, X: Any, Y: Any, *, noise: str | None, truncation: int | tuple[int, int] | None = None,
-              period: float | tuple[float, float] | None = None, scale: float, solver: str,
+              scale: float, solver: str,
               substeps: int | None = None, stencil: str | None = None, eps: float = 1.0,
               dtype: torch.dtype = torch.float64) -> Scheme:
     """A heat step on the ring of the stored points of X and Y: for "nors" the explicit nine-point step with
     right sources, otherwise ``substeps`` implicit steps.
 
-    ``noise`` "white": ``truncation`` sin/cos modes per axis (an int or a pair) of period ``period`` (one, or one
-    per axis; by default that of the grid); None: no noise law. ``stencil``: "centred" (also None) or "backward"."""
+    ``noise`` "white": ``truncation`` sin/cos modes per axis (an int or a pair) with the period of
+    the grid; None: no noise law. ``stencil``: "centred" (also None) or "backward"."""
     (T, X, Y), (dt, dx, dy) = _axes(T, X, Y, dtype=dtype)
     source = "right_out" if solver == "nors" else "left"
     law: dict[str, Any] = {}
@@ -197,7 +186,7 @@ def scheme_2d(T: Any, X: Any, Y: Any, *, noise: str | None, truncation: int | tu
         counts = (truncation,) * 2 if isinstance(truncation, int) else tuple(truncation)
         if len(counts) != 2:
             raise ValueError("Expected one noise truncation, or one per spatial axis.")
-        lengths = _periods(period, [X, Y], [dx, dy], True)
+        lengths = (len(X) * dx, len(Y) * dy)
         law = {"basis": [sincos_basis(g.numpy(), n, length) for g, n, length in zip((X, Y), counts, lengths)],
                "variance": _rate_variance(len(T), dt, scale, source)}
 
