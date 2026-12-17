@@ -1,7 +1,7 @@
 """The schemes of from_grid: discrete heat operators and the noise laws of the data generators.
 
-Each builder serves both solvers. "nors" keeps the steps of the published NORS runs: one implicit step with right
-sources in 1D, the explicit nine-point step in 2D. "stabilised" (and "hopf-cole") follows the solver of the data:
+Each builder serves both solvers. "nors" keeps the steps of the published NORS runs: one implicit step in 1D, the
+explicit nine-point step in 2D, each followed by the source of the new time (right sources). "stabilised" (and "hopf-cole") follows the solver of the data:
 ``substeps`` implicit steps between two stored times, with products read at the previous time (left sources).
 The lattice scheme is always of the second kind.
 """
@@ -146,7 +146,7 @@ def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = Non
     ``noise`` "white" or "kpz": truncation + 1 sin/cos modes with the period of the grid;
     None: no noise law. ``derivative``: "backward" (also None) or "centred"."""
     (T, X), (dt, dx) = _axes(T, X, dtype=dtype)
-    source, steps = "right_in" if solver == "nors" else "left", _steps(solver, substeps)
+    source, steps = "right_out" if solver == "nors" else "left", _steps(solver, substeps)
     centred = derivative == "centred"
     ring = boundary == "periodic"
     if ring:
