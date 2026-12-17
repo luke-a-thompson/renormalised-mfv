@@ -129,13 +129,13 @@ features = from_grid(trees, T, X, noise="white", truncation=16, scale=0.1, **sol
 
 ## Evaluating
 
-`W` is cumulative noise `[B, T, *space]`, unscaled, with `W[:, 0] = 0` (`diff=False`: W holds rates instead).
+`W` is cumulative noise `[B, T, *space]`, unscaled, with `W[:, 0] = 0`.
 `U0` is the initial condition, `[*space]` or `[B, *space]`; `None` means zero. Results are `[B, T, *space, C]`
 with channels in the order of the trees.
 
 | Method | Use |
 |---|---|
-| `build(W, U0=None, *, renormalized=True, diff=True, fields=None)` | One batch, on W's device, differentiable. |
+| `build(W, U0=None, *, renormalized=True, fields=None)` | One batch, on W's device, differentiable. |
 | `build_batches(W, U0=None, *, batch_size=100, device="cpu", output_dtype=None, ...)` | Many samples, no gradients: chunks on `device`, result on CPU. |
 | `build_from_increments(increments, U0=None, *, batch, save_every=1, device="cpu", arms=("raw", "renormalized"))` | Streams T − 1 increments `[batch, *space]` for long paths; keeps every `save_every`-th frame. Returns `({arm: values}, W)`. |
 
@@ -158,7 +158,6 @@ fixed.build(W)                                  # uses U0; `features` itself is 
 | `features.linear_variance_grid` | `[T, *space]` variance of Ψ = I[ξ] (the Wick constant). |
 | `features.noise_order(tree)` | The number of noises in a channel. |
 | `features.subtracted_expectations()` | `{tree name: array [T, *space]}` the expectation subtracted at each divergent tree met so far. |
-| `features.contraction_constants()` | `{r: [T]}` spatially summed contractions with r ≥ 2 lines. |
 
 ## Lower level
 

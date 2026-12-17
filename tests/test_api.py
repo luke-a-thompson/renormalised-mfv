@@ -92,11 +92,12 @@ def test_features_on_a_scheme_written_by_hand():
                     spectrum=torch.ones(n, dtype=torch.float64))
     features = Features([psi, psi**2], scheme, noise_degree=Fraction(-5, 2))     # psi**2 has degree -1
     rates = torch.randn((500, 5, n), generator=torch.Generator().manual_seed(0), dtype=torch.float64) * 2 ** 0.5
-    square = features.build(rates, diff=False)[..., 1]
+    W = torch.cat((torch.zeros_like(rates[:, :1]), torch.cumsum(rates[:, :-1] * scheme.dt, dim=1)), dim=1)
+    square = features.build(W)[..., 1]
     variance = features.linear_variance_grid
     assert float(variance[-1].min()) > 0
     assert float(square.mean(0).abs().max()) < 0.2 * float(variance.max())
-    raw = features.build(rates, diff=False, renormalized=False)[..., 1]
+    raw = features.build(W, renormalized=False)[..., 1]
     assert torch.allclose(raw - square, variance.expand_as(raw))
 
 

@@ -20,7 +20,7 @@ class Features:
     """The channels ``trees`` on a scheme, raw or renormalized. ``from_grid`` makes one from a grid.
 
     ``build(W, U0)`` takes cumulative noise W [B, T, *shape] with W[:, 0] = 0 and the initial condition [*shape]
-    or [B, *shape]; with ``diff=False`` W holds the rates instead. It returns [B, T, *shape, C] in the order of
+    or [B, *shape]. It returns [B, T, *shape, C] in the order of
     ``names``. W is multiplied by ``scale``, the noise amplitude that the variance of the scheme includes; leave
     it at 1 when W already carries the amplitude.
 
@@ -59,11 +59,9 @@ class Features:
             value = value.copy()
         return torch.as_tensor(value, dtype=self.dtype, device=device)
 
-    def rates(self, W: Any, diff: bool = True) -> Tensor:
+    def rates(self, W: Any) -> Tensor:
         """The noise rates [B, T, *shape] of cumulative noise W, zero on the silent slice of the scheme."""
         W = self._tensor(W) * self.scale
-        if not diff:
-            return W
         zero = torch.zeros_like(W[:, :1])
         rates = torch.diff(W, dim=1) / self.scheme.dt
         return torch.cat((rates, zero) if self.scheme.lag else (zero, rates), dim=1)
@@ -109,11 +107,11 @@ class Features:
             self._plans[key] = self.bphz.plan(trees, renormalized=renormalized, device=device)
         return self._plans[key]
 
-    def build(self, W: Any, U0: Any = None, *, diff: bool = True, renormalized: bool = True,
+    def build(self, W: Any, U0: Any = None, *, renormalized: bool = True,
               fields: Mapping[str, Any] | None = None) -> Tensor:
         """Evaluate one differentiable batch on the device of W."""
         scheme = self.scheme
-        rates = self.rates(W, diff)
+        rates = self.rates(W)
         grid = (scheme.T,) + scheme.shape
         if tuple(rates.shape[1:]) != grid:
             raise ValueError(f"Expected noise of shape [batch, {grid}], received {tuple(rates.shape)}.")
@@ -134,7 +132,7 @@ class Features:
         return torch.stack([values[channel].expand(shape) for channel in range(len(self.names))], dim=-1)
 
     def build_batches(self, W: Any, U0: Any = None, *, batch_size: int = 100, device: torch.device | str = "cpu",
-                      output_dtype: torch.dtype | None = None, diff: bool = True, renormalized: bool = True,
+                      output_dtype: torch.dtype | None = None, renormalized: bool = True,
                       fields: Mapping[str, Any] | None = None) -> Tensor:
         """``build`` in chunks of ``batch_size`` samples on ``device``, without gradients; the result is on the
         CPU. U0 [N, *shape] and fields [N, T, *shape] are per sample, anything smaller is shared."""
@@ -150,7 +148,7 @@ class Features:
             for first in range(0, samples, batch_size):
                 part = slice(first, first + batch_size)
                 result[part] = self.build(
-                    self._tensor(W[part], device), chunk(U0, part, len(grid)), diff=diff, renormalized=renormalized,
+                    self._tensor(W[part], device), chunk(U0, part, len(grid)), renormalized=renormalized,
                     fields={field: chunk(value, part, len(grid) + 1) for field, value in (fields or {}).items()})
         return result
 
@@ -229,11 +227,6 @@ class Features:
         if self.scheme.variance is None:
             raise ValueError("The variance requires a noise law.")
         return self.bphz.linear_variance().expand((self.scheme.T,) + self.scheme.shape)
-
-    def contraction_constants(self) -> dict[int, Tensor]:
-        """{r: [T]} spatially reduced time sums of the contractions with r >= 2 lines met so far."""
-        self._plan(True, "cpu")
-        return {r: table.sum(1) for r, table in self.bphz.linear_moments.tables.items() if r >= 2}
 
     def subtracted_expectations(self) -> dict[str, np.ndarray]:
         """{tree name: [T, *shape]} the expectation subtracted at every divergent tree met so far (minus its
