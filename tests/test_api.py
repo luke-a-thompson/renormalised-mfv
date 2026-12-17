@@ -103,8 +103,8 @@ def test_features_on_a_scheme_written_by_hand():
 # ---------------------------------------------------------------------------------------------------- fields
 def _field_dependent():
     T, X = np.linspace(0, 0.05, 6), np.linspace(0, 1, 7)
-    features = from_grid([xi * I(xi * u0), psi], T, X, X, noise="white", truncation=2, scale=1.0,
-                         taylor="ignore")
+    features = from_grid([xi * I(xi * u0), psi], T, X, X, noise="white", truncation=2, scale=1.0)
+    features.bphz.taylor = "ignore"                  # xi I[xi] is cut out below the root: keep its leading term
     return features, cumulative(features, 3), torch.outer(torch.sin(torch.as_tensor(X)), torch.cos(torch.as_tensor(X)))
 
 
@@ -147,7 +147,7 @@ def test_raw_features_without_a_noise_law():
     (lambda T, X: from_grid([], T, X, noise=None, scale=1.0), "at least one tree"),
     (lambda T, X: from_grid(["I[xi]"], T, X, noise=None, scale=1.0), "not a tree"),
     (lambda T, X: from_grid([psi, I(xi)], T, X, noise=None, scale=1.0), "same tree"),
-    (lambda T, X: from_grid([Dx(psi)], T, X, X, X, noise="lattice", scale=1.0), "no derivative stencil"),
+    (lambda T, X: from_grid([Dx(psi)], T, X, X, X, noise="lattice", scale=1.0), "no spatial derivative"),
     (lambda T, X: from_grid([psi], T, X, X, noise="kpz", truncation=4, scale=1.0), "1D only"),
     (lambda T, X: from_grid([psi], T, X, X, X, noise="white", truncation=4, scale=1.0), "use 'lattice'"),
     (lambda T, X: from_grid([psi], T, X, X, X, noise=None, scale=1.0), "needs noise='lattice'"),
@@ -167,7 +167,7 @@ def test_raw_features_without_a_noise_law():
     (lambda T, X: from_grid([psi], T, X, noise=None, scale=1.0, boundary="D"), "boundary must be one of"),
     (lambda T, X: from_grid([I(xi * Field("v"))], T, X, noise="white", truncation=4, scale=1.0).build(
         torch.zeros(1, 11, 9)), "Missing the paths"),
-    (lambda T, X: from_grid([psi], T, X, noise=None, scale=1.0, stencil="forward"), "stencil"),
+    (lambda T, X: from_grid([psi], T, X, noise=None, scale=1.0, derivative="forward"), "derivative"),
 ])
 def test_invalid_settings_say_why(call, message):
     with pytest.raises((TypeError, ValueError), match=message):

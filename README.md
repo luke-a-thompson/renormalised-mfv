@@ -83,9 +83,8 @@ both endpoints.
 | `solver` | `"nors"` (default): the discretization of the NORS feature layers. `"stabilised"`: the data's solver. `"hopf-cole"` (1D): as `"stabilised"`, for log-transformed data. |
 | `substeps` | `"stabilised"` and `"hopf-cole"`, required: implicit steps between stored times. |
 | `boundary` | 1D: `"periodic"` (default), `"dirichlet"` or `"neumann"`. 2D and lattice grids are periodic. |
-| `stencil` | Derivative stencil: `"backward"` (1D default) or `"centred"` (2D default). |
+| `derivative` | Difference used for `Dx`, `Dy`: `"backward"` (1D default) or `"centred"` (2D default). |
 | `eps` | Diffusion coefficient, 1 by default. |
-| `taylor` | `"raise"` (default) refuses counterterms that need derivative counterterms; `"ignore"` keeps the leading one. |
 | `dtype` | `torch.float64`; `float32` only without a noise law. |
 
 Misuse (`"kpz"` in 2D, a missing `truncation`, a `boundary` in 2D, `substeps` with `"nors"`) is a type error

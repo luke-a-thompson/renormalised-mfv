@@ -16,7 +16,7 @@ trees: list[Tree] = [psi, square, I(square), noisy, I(noisy), Dx(psi) * Dx(u0), 
 
 T = X = Y = Z = np.linspace(0, 1, 9)
 f1: Features = from_grid(trees, T, X, noise="kpz", truncation=8, scale=0.1, solver="hopf-cole", substeps=1,
-                         stencil="centred")
+                         derivative="centred")
 f2: Features = from_grid([psi, square], T, X, Y, noise="white", truncation=(4, 4), scale=1.0, solver="stabilised",
                          substeps=5)
 f3: Features = from_grid([psi, square], T, X, Y, Z, noise="lattice", scale=1.0)

@@ -24,13 +24,13 @@ class Features:
     ``names``. W is multiplied by ``scale``, the noise amplitude that the variance of the scheme includes; leave
     it at 1 when W already carries the amplitude.
 
-    ``noise_degree`` is the degree of the noise; the heat kernel and the fields have degree 2. ``taylor`` is that
-    of BPHZ. ``product_rule`` evaluates I[(Dx F)(Dx G)] as product_rule.py describes, with diffusion coefficient
+    ``noise_degree`` is the degree of the noise; the heat kernel and the fields have degree 2.
+    ``product_rule`` evaluates I[(Dx F)(Dx G)] as product_rule.py describes, with diffusion coefficient
     ``eps``, for data made by a Hopf-Cole solver.
     """
 
     def __init__(self, trees: Sequence[Tree], scheme: Scheme, *, noise_degree: Fraction, scale: float = 1.0,
-                 taylor: str = "raise", product_rule: bool = False, eps: float = 1.0,
+                 product_rule: bool = False, eps: float = 1.0,
                  dtype: torch.dtype = torch.float64) -> None:
         if not np.isfinite(scale):
             raise ValueError("scale must be finite.")
@@ -44,7 +44,7 @@ class Features:
         self.trees = [tree.edges for tree in trees]
         self.fields = sorted(set().union(*map(field_names, self.trees)))
         self.degrees = {XI: Fraction(noise_degree), INT: Fraction(2), **{field: Fraction(2) for field in self.fields}}
-        self.bphz = BPHZ(scheme, self.degrees, taylor=taylor)
+        self.bphz = BPHZ(scheme, self.degrees)
         self._plans: dict = {}
         self._law_checked = scheme.basis is None         # set once W has been found in the span of the noise
         self._gradient: dict[int, tuple] = {}            # channel -> tree evaluated by the product rule

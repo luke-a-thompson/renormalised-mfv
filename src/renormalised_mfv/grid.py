@@ -25,8 +25,7 @@ AxisLike = Union[Sequence[float], np.ndarray, torch.Tensor]
 NoiseLaw = Literal["white", "kpz", "lattice"]
 Solver = Literal["nors", "stabilised", "hopf-cole"]
 Boundary = Literal["periodic", "dirichlet", "neumann"]
-Stencil = Literal["backward", "centred"]
-Taylor = Literal["raise", "ignore"]
+Derivative = Literal["backward", "centred"]
 
 _LAWS = ("white", "kpz", "lattice", None)
 _SOLVERS = ("nors", "stabilised", "hopf-cole")
@@ -53,37 +52,33 @@ def solver_of(data_path: str | PathLike) -> SolverSpec:
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["white", "kpz"],
               truncation: int, scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
-              stencil: Stencil | None = None, eps: float = 1.0,
-              taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
+              derivative: Derivative | None = None, eps: float = 1.0,
+              dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 1D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Literal["lattice"] | None,
               scale: float, solver: Solver = "nors", substeps: int | None = None, boundary: Boundary = "periodic",
-              stencil: Stencil | None = None, eps: float = 1.0,
-              taylor: Taylor = "raise",
+              derivative: Derivative | None = None, eps: float = 1.0,
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *, noise: Literal["white"],
               truncation: int | tuple[int, int],
               scale: float, solver: Solver = "nors", substeps: int | None = None,
-              stencil: Stencil | None = None, eps: float = 1.0,
-              taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features: ...
+              derivative: Derivative | None = None, eps: float = 1.0,
+              dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, lattice noise or none
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *,
               noise: Literal["lattice"] | None, scale: float, solver: Solver = "nors",
-              substeps: int | None = None, stencil: Stencil | None = None, eps: float = 1.0,
-              taylor: Taylor = "raise",
+              substeps: int | None = None, derivative: Derivative | None = None, eps: float = 1.0,
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 3D and up: lattice noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, Z: AxisLike, /, *more: AxisLike,
               noise: Literal["lattice"], scale: float, solver: Solver = "nors", substeps: int | None = None,
-              eps: float = 1.0, taylor: Taylor = "raise",
-              dtype: torch.dtype = torch.float64) -> Features: ...
+              eps: float = 1.0, dtype: torch.dtype = torch.float64) -> Features: ...
 def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: NoiseLaw | None,
               truncation: int | tuple[int, int] | None = None,
               scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
-              stencil: Stencil | None = None, eps: float = 1.0,
-              taylor: Taylor = "raise", dtype: torch.dtype = torch.float64) -> Features:
+              derivative: Derivative | None = None, eps: float = 1.0, dtype: torch.dtype = torch.float64) -> Features:
     """Features of ``trees`` on the grid T × axes, one channel per tree in the given order.
 
     noise         the law of the noise: "white" (1D, 2D) or "kpz" (1D), sin/cos noise as the generators'
@@ -98,25 +93,24 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
     boundary      1D: "periodic", "dirichlet" or "neumann". 2D and lattice grids are periodic.
                   A periodic axis holds the distinct points of a ring: do not repeat the first point at the end.
                   "dirichlet" and "neumann" grids store both endpoints.
-    stencil       spatial derivative: "backward" (the 1D default) or "centred" (the 2D default).
+    derivative    the difference for Dx, Dy: "backward" (the 1D default) or "centred" (the 2D default).
     eps           diffusion coefficient.
-    taylor        "raise" refuses counterterms that would need derivative counterterms; "ignore" keeps the leading one.
     dtype         float64, or float32 without a noise law (cast the result otherwise).
     """
     dim = len(axes)
     trees = check_trees(trees, dim)
-    _check(trees, dim, noise, truncation, solver, substeps, boundary, stencil)
+    _check(trees, dim, noise, truncation, solver, substeps, boundary, derivative)
     if noise == "lattice":
         scheme = scheme_lattice(T, axes, scale=scale, substeps=substeps or 1, eps=eps)
     else:
         law: dict[str, Any] = dict(noise=noise, truncation=truncation, scale=scale, solver=solver,
-                                   substeps=substeps, stencil=stencil, eps=eps, dtype=dtype)
+                                   substeps=substeps, derivative=derivative, eps=eps, dtype=dtype)
         if dim == 1:
             scheme = scheme_1d(T, *axes, boundary=boundary, **law)
         else:
             scheme = scheme_2d(T, *axes, **law)
     return Features(trees, scheme, noise_degree=Fraction(-(dim + 2), 2) - KAPPA,
-                    scale=scale, taylor=taylor, product_rule=solver == "hopf-cole", eps=eps,
+                    scale=scale, product_rule=solver == "hopf-cole", eps=eps,
                     dtype=dtype)
 
 
@@ -126,13 +120,13 @@ def _one_of(name: str, value: object, allowed: Sequence[object]) -> None:
 
 
 def _check(trees: Sequence[Tree], dim: int, noise: object, truncation: object, solver: object,
-           substeps: object, boundary: object, stencil: object) -> None:
+           substeps: object, boundary: object, derivative: object) -> None:
     if dim == 0:
         raise TypeError("Give the time axis T and at least one spatial axis.")
     _one_of("noise", noise, _LAWS)
     _one_of("solver", solver, _SOLVERS)
     _one_of("boundary", boundary, _BOUNDARIES)
-    _one_of("stencil", stencil, (None, "backward", "centred"))
+    _one_of("derivative", derivative, (None, "backward", "centred"))
 
     if noise == "kpz" and dim != 1:
         raise ValueError(f"noise='kpz' is defined in 1D only. On a {dim}D grid use "
@@ -164,4 +158,4 @@ def _check(trees: Sequence[Tree], dim: int, noise: object, truncation: object, s
         if boundary != "periodic":
             raise ValueError("noise='lattice' needs a periodic grid.")
         if any(has_derivative(tree.edges) for tree in trees):
-            raise ValueError("Lattice grids have no derivative stencil: remove Dx, Dy and Dz from the trees.")
+            raise ValueError("Lattice grids have no spatial derivative: remove Dx, Dy and Dz from the trees.")

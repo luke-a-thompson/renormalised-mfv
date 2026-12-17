@@ -138,15 +138,16 @@ def _axes(*grids: Any, dtype: torch.dtype) -> tuple[list[Tensor], list[float]]:
 
 # ---------------------------------------------------------------------------------------------------- schemes
 def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = None, scale: float, solver: str,
-              substeps: int | None = None, boundary: str = "periodic", stencil: str | None = None,
+              substeps: int | None = None, boundary: str = "periodic", derivative: str | None = None,
               eps: float = 1.0, dtype: torch.dtype = torch.float64) -> Scheme:
     """Implicit heat steps in 1D. A "periodic" X holds the distinct points of a ring; a "dirichlet" or "neumann"
     X stores both endpoints.
 
     ``noise`` "white" or "kpz": truncation + 1 sin/cos modes with the period of the grid;
-    None: no noise law. ``stencil``: "backward" (also None) or "centred"."""
+    None: no noise law. ``derivative``: "backward" (also None) or "centred"."""
     (T, X), (dt, dx) = _axes(T, X, dtype=dtype)
-    source, steps, centred = "right_in" if solver == "nors" else "left", _steps(solver, substeps), stencil == "centred"
+    source, steps = "right_in" if solver == "nors" else "left", _steps(solver, substeps)
+    centred = derivative == "centred"
     ring = boundary == "periodic"
     if ring:
         heat = _periodic_frame_step((len(X),), (dx,), dt, eps, steps)
@@ -154,7 +155,7 @@ def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = Non
         small = implicit_matrix_1d(len(X), dt / steps, dx, eps, boundary, dtype)
         heat = _frame_step(steps, lambda j: small if j == 1 else torch.linalg.matrix_power(small, j), MatrixStep)
 
-    def derivative(f: Tensor, axis: int) -> Tensor:
+    def difference(f: Tensor, axis: int) -> Tensor:
         if ring:
             return ring_derivative(f, axis=0, dim=1, spacing=dx, centred=centred)
         return closed_derivative(f, spacing=dx, centred=centred)
@@ -165,18 +166,18 @@ def scheme_1d(T: Any, X: Any, *, noise: str | None, truncation: int | None = Non
         length = len(X) * dx if ring else float(X[-1] - X[0])     # the period of the noise
         law = {"basis": [sincos_basis(X.numpy(), truncation + 1, length, mollified=noise == "kpz")],
                "variance": _rate_variance(len(T), dt, scale, source)}
-    return Scheme(times=len(T), dt=dt, shape=(len(X),), source=source, derivative=derivative, **heat, **law)
+    return Scheme(times=len(T), dt=dt, shape=(len(X),), source=source, derivative=difference, **heat, **law)
 
 
 def scheme_2d(T: Any, X: Any, Y: Any, *, noise: str | None, truncation: int | tuple[int, int] | None = None,
               scale: float, solver: str,
-              substeps: int | None = None, stencil: str | None = None, eps: float = 1.0,
+              substeps: int | None = None, derivative: str | None = None, eps: float = 1.0,
               dtype: torch.dtype = torch.float64) -> Scheme:
     """A heat step on the ring of the stored points of X and Y: for "nors" the explicit nine-point step with
     right sources, otherwise ``substeps`` implicit steps.
 
     ``noise`` "white": ``truncation`` sin/cos modes per axis (an int or a pair) with the period of
-    the grid; None: no noise law. ``stencil``: "centred" (also None) or "backward"."""
+    the grid; None: no noise law. ``derivative``: "centred" (also None) or "backward"."""
     (T, X, Y), (dt, dx, dy) = _axes(T, X, Y, dtype=dtype)
     source = "right_out" if solver == "nors" else "left"
     law: dict[str, Any] = {}
@@ -202,7 +203,7 @@ def scheme_2d(T: Any, X: Any, Y: Any, *, noise: str | None, truncation: int | tu
     return Scheme(
         times=len(T), dt=dt, shape=(len(X), len(Y)), source=source, **operators, **law,
         derivative=lambda f, axis: ring_derivative(f, axis=axis, dim=2, spacing=(dx, dy)[axis],
-                                                   centred=stencil != "backward"))
+                                                   centred=derivative != "backward"))
 
 
 def scheme_lattice(T: Any, axes: Sequence[Any], *, scale: float, substeps: int = 1, eps: float = 1.0) -> Scheme:

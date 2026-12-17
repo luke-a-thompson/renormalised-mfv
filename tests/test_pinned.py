@@ -25,7 +25,7 @@ PHI4 = [psi, psi**2, psi**3, I(psi**3), I(psi**2) * psi]
 # name -> (trees, spatial axes, options of from_grid)
 CASES = {
     "1d-nors-white": (RD, (X1,), dict(noise="white", truncation=4, scale=0.7)),
-    "1d-nors-kpz-centred": (KPZ, (X1,), dict(noise="kpz", truncation=4, scale=0.7, stencil="centred")),
+    "1d-nors-kpz-centred": (KPZ, (X1,), dict(noise="kpz", truncation=4, scale=0.7, derivative="centred")),
     "1d-nors-dirichlet": (RD + [Dx(psi) * Dx(u0)], (CLOSED,), dict(
         noise="white", truncation=4, scale=0.7, boundary="dirichlet")),
     "1d-nors-pam": (PAM, (X1,), dict(noise="white", truncation=4, scale=0.7)),
@@ -35,16 +35,16 @@ CASES = {
     "1d-stabilised-dirichlet": (PAM + [u0], (CLOSED,), dict(
         noise="white", truncation=4, scale=0.7, solver="stabilised", substeps=2, boundary="dirichlet")),
     "1d-hopf-cole": (KPZ, (X1,), dict(
-        noise="kpz", truncation=4, scale=0.7, solver="hopf-cole", substeps=2, stencil="centred")),
+        noise="kpz", truncation=4, scale=0.7, solver="hopf-cole", substeps=2, derivative="centred")),
     "1d-lattice": (PHI4, (X3,), dict(noise="lattice", scale=0.7)),
     "2d-nors-white": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (X2, X2), dict(
         noise="white", truncation=(2, 3), scale=0.7)),
     "2d-nors-backward": ([psi, Dx(psi)**2, I(Dy(psi)**2)], (X2, X2), dict(
-        noise="white", truncation=2, scale=0.7, stencil="backward")),
+        noise="white", truncation=2, scale=0.7, derivative="backward")),
     "2d-stabilised-white": (PAM + [psi**2, u0, Dx(psi) * Dy(psi)], (X2, X2), dict(
         noise="white", truncation=2, scale=0.7, solver="stabilised", substeps=2, eps=0.5)),
     "2d-field-in-counterterm": ([xi * I(xi * u0), xi * psi * u0, psi * Field("v")], (X2, X2), dict(
-        noise="white", truncation=2, scale=0.7, taylor="ignore")),
+        noise="white", truncation=2, scale=0.7)),
     "3d-lattice": (PHI4, (X3, X3, X3), dict(noise="lattice", scale=0.7, solver="stabilised", substeps=2)),
 }
 
@@ -75,6 +75,7 @@ def setup(name):
     if name == "1d-lattice":                         # pinned when its input carried the noise amplitude
         W = W / options["scale"]
     if name == "2d-field-in-counterterm":            # E[xi I[xi u0]] depends on u0
+        features.bphz.taylor = "ignore"              # xi I[xi] is cut out below the root: keep its leading term
         features, U0 = features.condition_on(U0), None
     return features, W, U0, fields
 

@@ -24,5 +24,5 @@ from_grid([psi], T, X, noise="gaussian", scale=1.0)  # E
 from_grid([psi], T, X, noise="white", truncation=8)  # E
 from_grid([psi], T, X, noise=None, scale=1.0, solver="implicit")  # E
 from_grid([psi], T, X, noise=None, scale=1.0, boundary="D")  # E
-from_grid([psi], T, X, noise=None, scale=1.0, stencil="forward")  # E
+from_grid([psi], T, X, noise=None, scale=1.0, derivative="forward")  # E
 from_grid(["I[xi]"], T, X, noise=None, scale=1.0)  # E
