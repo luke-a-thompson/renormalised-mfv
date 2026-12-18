@@ -187,18 +187,6 @@ def test_kappa_sets_the_noise_degree():
     assert features.build(cumulative(features, 2)).shape == (2, len(TIMES), len(RING), 3)
 
 
-def test_period_of_2d_noise():
-    closed = np.linspace(0, 1, 8)                        # both ends stored, the generator's period 1 = 7 dx
-    scheme = from_grid([psi], TIMES, closed, closed, noise="white", truncation=3, period=1.0, scale=1.0).scheme
-    x = torch.as_tensor(closed)
-    assert torch.allclose(scheme.basis[0][1], 2 ** 0.5 * torch.cos(2 * torch.pi * x))
-    assert torch.allclose(scheme.basis[1][2], 2 ** 0.5 * torch.sin(2 * torch.pi * x))
-    ring = from_grid([psi], TIMES, closed, closed, noise="white", truncation=3, scale=1.0).scheme
-    assert torch.allclose(ring.basis[0][1], 2 ** 0.5 * torch.cos(2 * torch.pi * x * 7 / 8) / (8 / 7) ** 0.5)
-    with pytest.raises(ValueError, match="period describes 2D noise='white'"):
-        from_grid([psi], TIMES, RING, noise="white", truncation=4, period=1.0, scale=1.0)  # type: ignore[call-overload]
-
-
 def test_a_repeated_endpoint_is_refused():
     closed = np.linspace(0, 1, 17)                       # the last point repeats the first
     good = from_grid([psi, psi**2], TIMES, RING, noise="white", truncation=4, scale=1.0)

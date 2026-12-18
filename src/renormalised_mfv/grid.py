@@ -47,7 +47,7 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, /, *, noise: Lite
               dtype: torch.dtype = torch.float64) -> Features: ...
 @overload    # 2D, sin/cos noise
 def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, /, *, noise: Literal["white"],
-              truncation: int | tuple[int, int], period: float | tuple[float, float] | None = None,
+              truncation: int | tuple[int, int],
               scale: float, solver: Solver = "nors", substeps: int | None = None,
               derivative: Derivative | None = None, eps: float = 1.0, kappa: Fraction | int = KAPPA,
               dtype: torch.dtype = torch.float64) -> Features: ...
@@ -62,7 +62,7 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, X: AxisLike, Y: AxisLike, Z: A
               noise: Literal["lattice"], scale: float, solver: Solver = "nors", substeps: int | None = None,
               eps: float = 1.0, kappa: Fraction | int = KAPPA, dtype: torch.dtype = torch.float64) -> Features: ...
 def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: NoiseLaw | None,
-              truncation: int | tuple[int, int] | None = None, period: float | tuple[float, float] | None = None,
+              truncation: int | tuple[int, int] | None = None,
               scale: float, solver: Solver = "nors",
               substeps: int | None = None, boundary: Boundary = "periodic",
               derivative: Derivative | None = None, eps: float = 1.0, kappa: Fraction | int = KAPPA,
@@ -73,9 +73,6 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
                   WN_space_time and WN_space_time_KPZ; "lattice", one independent value per grid cell, in any
                   dimension; None for raw features only.
     truncation    "white" and "kpz": the generator's J, J + 1 modes in 1D, J per axis in 2D (an int or a pair).
-    period        2D "white": the period of the noise along each axis (a number or a pair). By default the period
-                  of the grid, the number of stored points times the spacing; give it for data whose generator
-                  used another, such as the Phi42 data of the paper (32 points on [0, 1], period 1).
     scale         the noise amplitude σ: rates are σ (W_n − W_{n−1}) / dt.
     solver        "nors", the discretization of the published NORS runs; "stabilised", the solver of the data;
                   "hopf-cole" (1D), stabilised for the logarithm of a stochastic heat equation.
@@ -92,8 +89,6 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
     dim = len(axes)
     trees = check_trees(trees, dim)
     _check(trees, dim, noise, truncation, solver, substeps, boundary, derivative)
-    if period is not None and (dim != 2 or noise != "white"):
-        raise ValueError("period describes 2D noise='white'.")
     if noise == "lattice":
         scheme = scheme_lattice(T, axes, scale=scale, substeps=substeps or 1, eps=eps)
     else:
@@ -102,7 +97,7 @@ def from_grid(trees: Sequence[Tree], T: AxisLike, /, *axes: AxisLike, noise: Noi
         if dim == 1:
             scheme = scheme_1d(T, *axes, boundary=boundary, **law)
         else:
-            scheme = scheme_2d(T, *axes, period=period, **law)
+            scheme = scheme_2d(T, *axes, **law)
     return Features(trees, scheme, noise_degree=Fraction(-(dim + 2), 2) - Fraction(kappa),
                     scale=scale, product_rule=solver == "hopf-cole", eps=eps,
                     dtype=dtype)
