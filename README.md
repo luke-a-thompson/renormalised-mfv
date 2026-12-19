@@ -1,8 +1,5 @@
 # renormalised-mfv
 
-BPHZ-renormalized model feature vectors (MFVs) for neural SPDE solvers, split out of
-[FNO-is-already-clean](https://github.com/EEthanShi/FNO-is-already-clean) (`model/bphz`, `model/mfv`).
-
 ## Install with uv
 
 ```toml
