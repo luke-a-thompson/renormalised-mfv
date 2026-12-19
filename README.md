@@ -1,131 +1,97 @@
-# renormalised-mfv
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/_static/renormalised-mfv.dark.svg">
+    <img src="docs/_static/renormalised-mfv.light.svg" width="480" alt="renormalised-mfv">
+  </picture>
+</p>
 
-## Install with uv
+<h2 align="center">BPHZ-renormalised features for neural SPDE solvers</h2>
 
-```toml
-[project]
-dependencies = ["renormalised-mfv"]
+## Install
 
-[tool.uv.sources]
-renormalised-mfv = { git = "https://github.com/luke-a-thompson/renormalised-mfv", branch = "main" }
+```bash
+uv add "renormalised-mfv @ git+https://github.com/luke-a-thompson/renormalised-mfv.git@0.1.0"
 ```
 
-The repository is private: `uv sync` needs a GitHub login with read access (for example `gh auth setup-git`).
-`uv.lock` pins the commit; `uv lock --upgrade-package renormalised-mfv` moves it to the latest `main`.
+## Quick start
 
-## Usage
-
-Write the trees, bind them to the grid and noise of the data, and evaluate them on the noise paths:
+A model feature vector (MFV) has one channel per tree. This example builds raw and renormalised features from the same noise paths on a periodic 2D grid.
 
 ```python
-from renormalised_mfv import I, from_grid, u0, xi
+import torch
+from renormalised_mfv import I, from_grid, xi
 
-psi = I(xi)                                     # the heat equation driven by the noise
-trees = [psi, u0, psi**2, psi**3, I(psi**3)]    # one channel per tree
+psi = I(xi)
+trees = [psi, psi**2, psi**3, I(psi**3)]
 
-# T [nt], X [nx], Y [ny]: the grid of the data, each periodic point once. W [N, nt, nx, ny]: its unit noise
-# paths, W[:, 0] = 0. U0 [N, nx, ny]: its initial conditions. sigma, truncation, substeps: those of its generator.
-features = from_grid(trees, T, X, Y, noise="white", truncation=9, scale=sigma, solver="stabilised", substeps=5)
+dt, dx = 0.01, 1 / 16
+T = torch.arange(11, dtype=torch.float64) * dt
+X = torch.arange(16) * dx
+features = from_grid(trees, T, X, X, noise="lattice", scale=1.0)
 
-mfv = features.build_batches(W, U0, device="cuda")      # [N, nt, nx, ny, 5], renormalized, on the CPU
-raw = features.build_batches(W, U0, renormalized=False)
+# Four paths with independent increments of variance dt / dx² per cell.
+W = torch.zeros(4, 11, 16, 16, dtype=torch.float64)
+W[:, 1:] = torch.randn_like(W[:, 1:]).cumsum(1) * (dt / dx**2)**0.5
+
+mfv = features.build(W)                     # [4, 11, 16, 16, 4]
+raw = features.build(W, renormalized=False)
 ```
 
-The counterterms are the exact expectations of the divergent trees under the generator's noise on the discrete
-scheme, so `noise`, `truncation` and `scale` must match the data: the first renormalized `build` checks that W
-lies in the span of the declared noise and says what to change if it does not. In 2D, Ψ² and Ψ³ diverge: `mfv` holds
-Ψ² − E[Ψ²] and Ψ³ − 3 E[Ψ²] Ψ. In 1D these trees are finite and `mfv` equals `raw`.
-
-Other grids:
-
-```python
-from_grid(trees, T, X, noise="white", truncation=32, scale=sigma)                             # 1D, NORS scheme
-from_grid(trees, T, X, Y, Z, noise="lattice", scale=sigma, solver="stabilised", substeps=5)   # 3D lattice
-```
+BPHZ replaces $\Psi^2$ and $\Psi^3$ by $\Psi^2-C$ and $\Psi^3-3C\Psi$. The package computes $C=\mathbb{E}[\Psi^2]$ exactly for the discrete scheme and noise law. Inspect $C$ with `features.linear_variance_grid` or all subtracted expectations with `features.subtracted_expectations()`.
 
 ## Trees
 
-| Write | Means |
+| Expression | Meaning |
 |---|---|
-| `xi` | The noise ξ. |
-| `I(t)` | The solution of the heat equation with source `t` and zero initial condition. |
-| `u0` | The initial condition, carried by the heat flow. Pass it to `build(W, U0)`. |
-| `Dx(t)`, `Dy(t)`, `Dz(t)` | Spatial derivatives of `I(...)` or of a field. |
-| `a * b`, `a**n` | Products and powers. |
-| `Field("v")` | Another deterministic field, passed to `build(..., fields={"v": path})`. |
+| `xi` | Noise |
+| `I(t)` | Heat equation with source `t` and zero initial condition |
+| `u0` | Heat flow from initial data `U0` |
+| `Dx(t)`, `Dy(t)`, `Dz(t)` | Spatial derivatives of integrals or fields |
+| `a * b`, `a**n` | Products and powers |
+| `Field("v")` | Deterministic field supplied via `fields={"v": path}` |
 
 ```python
-PHI4 = [psi, psi**2, psi**3, I(psi**3), I(psi**2) * psi]
-KPZ = [psi, I(Dx(psi)**2)]
+from renormalised_mfv import Dx, u0
+
+KPZ = [psi, u0, I(Dx(psi)**2)]
 PAM = [psi, xi * psi, I(xi * psi)]
 ```
 
-`str(tree)` names a tree, e.g. `I[(Dx I[xi])^2]`; `features.names` lists the channels and `features.index(tree)`
-finds one. What is not a tree (`xi * xi`, `Dx(xi)`, `Dx(psi**2)`) is an error in the type checker and when run.
+Use `features.names` to list the channels and `features.index(psi**2)` to find one. Invalid trees such as `xi * xi` and `Dx(xi)` fail both static and runtime checks.
 
-## `from_grid(trees, T, *axes, ...)`
+## Grid and noise
 
-The number of spatial axes sets the dimension. All axes are uniform 1D arrays.
+`from_grid(trees, T, *axes, ...)` takes uniformly spaced time and spatial axes. **Store each periodic point once.** If the endpoint is repeated, drop it from the axis, `W` and `U0`. Dirichlet and Neumann grids include both endpoints.
 
-**A periodic axis is a ring of the points you pass: do not repeat the first point at the end.** The heat step and
-the derivatives wrap over the stored points, and the noise has the period of the ring, points × spacing. If the
-data stores both endpoints, pass `X[:-1]`, `W[..., :-1]` and `U0[..., :-1]`. Dirichlet and Neumann grids store
-both endpoints.
+Match `noise`, `truncation` and `scale` to the data generator. For Fourier noise, the first renormalised evaluation checks a sample of paths against the declared basis.
 
-| Argument | Choices |
+| Argument | Options |
 |---|---|
-| `noise` | Required. `"white"` (1D, 2D): sin/cos noise, as `WN_space_time`. `"kpz"` (1D): the same with the mollifier weights of `WN_space_time_KPZ`. `"lattice"` (any dimension): one independent value per grid cell. `None`: raw features only. |
-| `truncation` | `"white"` and `"kpz"`, required: the generator's J (an int, or a pair in 2D). |
-| `scale` | Required: the noise amplitude σ. W is unit noise. |
-| `solver` | `"nors"` (default): the discretization of the NORS feature layers. `"stabilised"`: the data's solver. `"hopf-cole"` (1D): as `"stabilised"`, for log-transformed data. |
-| `substeps` | `"stabilised"` and `"hopf-cole"`, required: implicit steps between stored times. |
-| `boundary` | 1D: `"periodic"` (default), `"dirichlet"` or `"neumann"`. 2D and lattice grids are periodic. |
-| `derivative` | Difference used for `Dx`, `Dy`: `"backward"` (1D default) or `"centred"` (2D default). |
-| `eps` | Diffusion coefficient, 1 by default. |
-| `dtype` | `torch.float64`; `float32` only without a noise law. |
+| `noise` | `"white"` for Fourier noise in 1D or 2D, `"kpz"` for mollified 1D noise, `"lattice"` for independent cells, or `None` for raw features only |
+| `truncation` | Required for `"white"` and `"kpz"`. Use the generator’s J, or a pair in 2D |
+| `scale` | Noise amplitude σ. Pass unscaled paths to `build` |
+| `solver` | `"nors"` (default), `"stabilised"` or `"hopf-cole"` for log-transformed 1D data |
+| `substeps` | Implicit steps between stored times. Required for `"stabilised"` and `"hopf-cole"` only |
+| `boundary` | `"periodic"` (default), `"dirichlet"` or `"neumann"` in 1D. Higher dimensions and lattice noise require periodic grids |
+| `derivative` | `"backward"` (1D default) or `"centred"` (2D default). Lattice noise does not support derivatives |
+| `eps` | Diffusion coefficient, default 1 |
+| `kappa` | Sets the noise degree $-(d+2)/2-\kappa$. Defaults to $1/100$ |
+| `dtype` | `torch.float64` by default. `torch.float32` requires `noise=None` |
 
-Misuse (`"kpz"` in 2D, a missing `truncation`, a `boundary` in 2D, `substeps` with `"nors"`) is a type error
-where the types can tell and always a runtime error that says what to change.
+## Evaluation
 
-## Evaluating
-
-`W` is cumulative unit noise `[B, T, *space]` with `W[:, 0] = 0`. `U0` is `[*space]` or `[B, *space]`; `None`
-means zero. Results are `[B, T, *space, C]`, channels in the order of the trees.
+`W` holds cumulative unit noise of shape `[B, T, *space]` with `W[:, 0] = 0`. Pass `U0` as `[*space]` or `[B, *space]`, or omit it for zero initial data. The output shape is `[B, T, *space, C]`, with channels in tree order.
 
 | Method | Use |
 |---|---|
-| `build(W, U0=None, *, renormalized=True, fields=None)` | One batch, on W's device, differentiable. |
-| `build_batches(W, U0=None, *, batch_size=100, device="cpu", ...)` | Many samples without gradients: chunks on `device`, result on the CPU. |
-| `build_from_increments(increments, U0=None, *, batch, save_every=1, ...)` | Streams T − 1 increments `[batch, *space]` for long paths, keeping every `save_every`-th frame. Returns `({arm: values}, W)`. |
+| `features.build(W, U0)` | One differentiable batch on the input device |
+| `features.build_batches(W, U0, device="cuda")` | Process chunks without gradients and return a CPU tensor |
+| `features.build_from_increments(dW, batch=B, save_every=k)` | Stream increments and save features and cumulative noise every `k` steps |
 
-| Diagnostic | Returns |
-|---|---|
-| `features.scheme` | The discrete scheme: `T`, `dt`, `shape`, `basis`, `variance`, ... |
-| `features.linear_variance_grid` | `[T, *space]`, the variance of Ψ = I[ξ]. |
-| `features.subtracted_expectations()` | `{tree name: [T, *space]}`, the expectation subtracted at each divergent tree met so far. |
-
-## A scheme of your own
-
-`from_grid` makes a `Scheme` and hands it to `Features`. For another discretization, do the same by hand:
-
-```python
-from fractions import Fraction
-from renormalised_mfv import Features
-from renormalised_mfv.bphz import Scheme
-
-scheme = Scheme(times=..., dt=..., shape=..., step=..., source="left", variance=..., spectrum=...)
-features = Features(trees, scheme, noise_degree=Fraction(-3, 2), scale=sigma)
-```
-
-The schemes of `from_grid` are `scheme_1d`, `scheme_2d` and `scheme_lattice` in `renormalised_mfv.mfv.schemes`;
-`renormalised_mfv.bphz` holds the trees as tuples, the exact moments and the BPHZ recursion.
+For a custom discretisation, pass a [`Scheme`](src/renormalised_mfv/bphz/scheme.py) to [`Features`](src/renormalised_mfv/mfv/features.py). See the [built-in schemes](src/renormalised_mfv/mfv/schemes.py) and [tested examples](tests/test_pinned.py).
 
 ## Tests
 
 ```bash
 uv run pytest
 ```
-
-`tests/test_pinned.py` compares `from_grid` end to end with stored values, for both solvers in every dimension;
-after an intended numerical change, `uv run python tests/test_pinned.py` stores them again.
-`tests/test_api.py` also runs mypy and pyright on `tests/typing/valid.py` and `tests/typing/invalid.py`.

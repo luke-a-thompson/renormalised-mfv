@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 418 76" width="418" height="76" role="img" aria-label="renormalised-mfv">
+  <title>renormalised-mfv</title>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15 16 28 31 41 16" stroke="#bf9bff" stroke-width="15" opacity=".19"/>
+    <path d="M40 57V45L28 31M40 45 55 28" stroke="#f3efe7" stroke-width="2.3"/>
+    <path d="M15 16 28 31 41 16" stroke="#bf9bff" stroke-width="2.5"/>
+    <circle cx="40" cy="61" r="4" stroke="#f3efe7" stroke-width="2.2"/>
+  </g>
+  <g fill="#bf9bff">
+    <circle cx="15" cy="16" r="4"/>
+    <circle cx="41" cy="16" r="4"/>
+    <circle cx="28" cy="31" r="3.6"/>
+  </g>
+  <circle cx="55" cy="28" r="4" fill="#f3efe7"/>
+  <circle cx="40" cy="45" r="3.4" fill="#f3efe7"/>
+  <text x="240" y="51" text-anchor="middle" textLength="326" lengthAdjust="spacingAndGlyphs" font-family="Georgia, 'Times New Roman', serif" font-size="40" font-style="italic" fill="#f3efe7">renormalised-mfv</text>
+</svg>
